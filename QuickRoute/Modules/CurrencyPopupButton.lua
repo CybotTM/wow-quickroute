@@ -12,6 +12,7 @@ local ADDON_NAME, QR = ...
 
 local CreateFrame = CreateFrame
 local pcall, type, tostring = pcall, type, tostring
+local InCombatLockdown = InCombatLockdown
 
 QR.CurrencyPopupButton = {
     button = nil,
@@ -25,7 +26,19 @@ local CPB = QR.CurrencyPopupButton
 
 -- Height the popup grows by while the button is shown.
 CPB.EXTRA_HEIGHT = 28
+-- Height the popup grows by while the Delve note is shown.
+CPB.NOTE_HEIGHT = 44
 local BUTTON_WIDTH, BUTTON_HEIGHT = 150, 22
+
+-- Currencies whose only vendor appears inside a Delve, so there is no fixed
+-- place to route to. 3356 Untainted Mana-Crystals: Zah'ran <Delve Equipment>
+-- is "found where the treasure spawned after completing delves", from tier 6
+-- (Warcraft Wiki, Zah'ran, read 2026-12-02); the currency's tooltip in the
+-- 12.1.7 client names Zah'ran. A vendor seen taking it still wins.
+CPB.DELVE_CURRENCIES = { [3356] = true }
+-- Summon Delve-O-Bot 7001 (SpellName, build 12.1.7.71240). Its dialog took
+-- the owner from Silvermoon City into another zone twice on 2026-11-27.
+CPB.DELVE_BOT_SPELL = 467465
 
 local function HasLocations(method, currencyID)
     local SR = QR.ServiceRouter
@@ -40,7 +53,24 @@ local LABELS = {
     vendor = { "CURRENCY_POPUP_ROUTE", "CURRENCY_POPUP_ROUTE_TT" },
     seller = { "CURRENCY_POPUP_SELLER", "CURRENCY_POPUP_SELLER_TT" },
     abundance = { "CURRENCY_POPUP_ABUNDANCE", "CURRENCY_POPUP_ABUNDANCE_TT" },
+    delve = { "CURRENCY_POPUP_DELVEBOT", "CURRENCY_POPUP_DELVEBOT_TT" },
 }
+
+--- True when this character can summon the Delve-O-Bot.
+local function CanSummonBot(spellID)
+    local isPlayerSpell = _G.IsPlayerSpell
+    if isPlayerSpell and isPlayerSpell(spellID) then return true end
+    if C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(spellID) then return true end
+    return IsSpellKnown ~= nil and IsSpellKnown(spellID) == true
+end
+
+--- The bot's name as the client gives it, else the English one.
+local function BotLabel(spellID)
+    local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
+    local name = info and info.name
+    if type(name) == "string" and name ~= "" and not (issecretvalue and issecretvalue(name)) then return name end
+    return QR.L["CURRENCY_POPUP_DELVEBOT"]
+end
 
 function CPB:CreateButton(popup)
     if self.button then return self.button end
@@ -49,7 +79,9 @@ function CPB:CreateButton(popup)
     btn:Hide()
     btn:SetScript("OnClick", function()
         local currencyID = CPB.currencyID
-        if CPB.kind == "abundance" and QR.Abundance then
+        if CPB.kind == "delve" then
+            return -- the bot's secure button above this one takes the click
+        elseif CPB.kind == "abundance" and QR.Abundance then
             QR.Abundance:Route()
         elseif currencyID and QR.ServiceRouter then
             QR.ServiceRouter:RouteToCurrency(currencyID, CPB.kind)
@@ -69,6 +101,46 @@ function CPB:CreateButton(popup)
     return btn
 end
 
+--- The note that Zah'ran is found only in Delves.
+function CPB:GetNote(popup)
+    if self.note then return self.note end
+    local note = popup:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    note:SetWidth(BUTTON_WIDTH + 30)
+    note:SetJustifyH("LEFT")
+    note:SetText(QR.L["CURRENCY_POPUP_DELVE_NOTE"])
+    note:Hide()
+    self.note = note
+    return note
+end
+
+--- The secure button that casts the bot. It lies over CPB.button, which
+-- shows its label, because a click that casts a spell needs a secure frame.
+function CPB:GetBotButton()
+    if self.botButton then return self.botButton end
+    local btn = CreateFrame("Button", "QuickRouteDelveBotButton", UIParent, "SecureActionButtonTemplate")
+    btn:SetSize(BUTTON_WIDTH, BUTTON_HEIGHT)
+    btn:RegisterForClicks("AnyUp", "AnyDown")
+    btn:Hide()
+    btn:SetScript("OnEnter", function(frame)
+        GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+        GameTooltip:SetText(BotLabel(CPB.DELVE_BOT_SPELL), 1, 1, 1, 1, true)
+        GameTooltip:AddLine(QR.L["CURRENCY_POPUP_DELVEBOT_TT"], 0.7, 0.7, 0.7, true)
+        QR.AddTooltipBranding(GameTooltip)
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function() GameTooltip_Hide() end)
+    self.botButton = btn
+    return btn
+end
+
+--- Take the bot's secure button off CPB.button. Out of combat only: in
+-- combat a secure frame can be neither hidden nor moved.
+function CPB:DetachBot()
+    if self.botButton and QR.SecureButtons and QR.SecureButtons.DetachOverlay then
+        QR.SecureButtons:DetachOverlay(self.botButton)
+    end
+end
+
 --- Runs after TokenFrame:UpdatePopup(entry), which has just sized the popup
 -- for the currency of that row.
 function CPB:Update(entry)
@@ -77,6 +149,8 @@ function CPB:Update(entry)
     local data = type(entry) == "table" and entry.elementData or nil
     local currencyID = type(data) == "table" and data.currencyID or nil
     if issecretvalue and issecretvalue(currencyID) then currencyID = nil end
+    if self.note then self.note:Hide() end
+    if not InCombatLockdown() then self:DetachBot() end
     if type(currencyID) ~= "number" or currencyID <= 0 then
         self.currencyID = nil
         if self.button then self.button:Hide() end
@@ -94,6 +168,9 @@ function CPB:Update(entry)
         else
             detail = "abundance:" .. tostring(ok and returned or "error")
         end
+    end
+    if not kind and self.DELVE_CURRENCIES[currencyID] and not HasLocations("GetCurrencyLocations", currencyID) then
+        return self:ShowDelve(popup)
     end
     if not kind and not HasLocations("GetCurrencyLocations", currencyID) then
         -- No known place to spend it: filed for curation, and the merchant
@@ -123,6 +200,37 @@ function CPB:Update(entry)
     -- UpdatePopup sets the height afresh on every call, so this never adds up.
     popup:SetHeight(popup:GetHeight() + self.EXTRA_HEIGHT)
     btn:Show()
+end
+
+--- A currency spent only in Delves: the note, and the bot's button when this
+-- character can summon it and no fight is on.
+function CPB:ShowDelve(popup)
+    self.kind = "delve"
+    local transfer = popup.CurrencyTransferToggleButton
+    local below, belowPoint, x, y = popup, "BOTTOMLEFT", 23, 20
+    if transfer and transfer:IsShown() then below, belowPoint, x, y = transfer, "TOPLEFT", 0, 4 end
+    local spellID = self.DELVE_BOT_SPELL
+    local bot = CanSummonBot(spellID) and not InCombatLockdown() and QR.SecureButtons
+        and QR.SecureButtons:ConfigureForSpell(self:GetBotButton(), spellID)
+    local note = self:GetNote(popup)
+    note:ClearAllPoints()
+    local grow = self.NOTE_HEIGHT
+    if bot then
+        local btn = self:CreateButton(popup)
+        btn:SetText(BotLabel(spellID))
+        btn:ClearAllPoints()
+        btn:SetPoint("BOTTOMLEFT", below, belowPoint, x, y)
+        btn:Show()
+        QR.SecureButtons:AttachOverlay(self.botButton, btn, nil, 0, true)
+        note:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", 0, 4)
+        grow = grow + self.EXTRA_HEIGHT
+    else
+        if self.button then self.button:Hide() end
+        note:SetPoint("BOTTOMLEFT", below, belowPoint, x, y)
+    end
+    note:Show()
+    -- UpdatePopup sets the height afresh on every call, so this never adds up.
+    popup:SetHeight(popup:GetHeight() + grow)
 end
 
 function CPB:Hook()

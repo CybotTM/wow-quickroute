@@ -647,6 +647,21 @@ function SecureButtons:AttachOverlay(btn, targetFrame, scrollFrame, xOffset, anc
     overlayManagerFrame:Show()
 end
 
+--- Stop tracking a button attached with AttachOverlay and hide it, for a
+-- button that is not from the pool. Refused in combat.
+-- @return boolean true when the button was detached
+function SecureButtons:DetachOverlay(btn)
+    if not btn or InCombatLockdown() then
+        return false
+    end
+    activeOverlays[btn] = nil
+    btn:Hide()
+    if overlayManagerFrame and not next(activeOverlays) then
+        overlayManagerFrame:Hide()
+    end
+    return true
+end
+
 --- Get the number of overlays currently being tracked by the manager frame.
 -- @return number Count of active overlays
 function SecureButtons:GetActiveOverlayCount()
