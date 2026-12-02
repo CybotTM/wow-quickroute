@@ -46,6 +46,21 @@ T:run("Currency vendors: merchant observations retain accepted currencies and po
     end)
 end)
 
+T:run("Currency vendors: a merchant is kept when the GUID's server ID is not a number", function(t)
+    withMerchant(function()
+        -- Patch 12.1.7 obfuscates the server and spawn ID parts of creature
+        -- GUIDs (Warcraft Wiki, Patch 12.1.7/API changes); the form of the
+        -- new value is not stated.
+        _G.UnitGUID = function(unit)
+            return unit == "player" and "Player-1-A" or "Creature-0-9fA3c1-2-3-12345-x7Qe0b"
+        end
+        QR.ServiceRouter:ObserveMerchant()
+        local vendors = QR.ServiceRouter:GetCurrencyLocations(2003)
+        t:assertEqual(1, #vendors, "the merchant is observed, got " .. #vendors)
+        t:assertEqual(12345, vendors[1] and vendors[1].npcID, "with its NPC ID, got " .. tostring(vendors[1] and vendors[1].npcID))
+    end)
+end)
+
 T:run("Currency vendors: observations cannot grant another character access", function(t)
     withMerchant(function()
         QR.ServiceRouter:ObserveMerchant()

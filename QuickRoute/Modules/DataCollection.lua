@@ -637,7 +637,7 @@ local function NpcIdentity(record)
         local ok, guid = pcall(UnitGUID, "npc")
         if ok and Public(guid) and type(guid) == "string" then
             -- The GUID's type goes with the ID: a GameObject's ID is no NPC ID.
-            local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+            local kind, id = guid:match("^(%a+)%-[^%-]+%-[^%-]+%-[^%-]+%-[^%-]+%-(%d+)%-")
             id = tonumber(id)
             if IsID(id) and #kind <= 32 then record.npcID, record.npcType = id, kind end
         end

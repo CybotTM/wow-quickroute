@@ -650,7 +650,7 @@ local function NpcFields(fields)
     if UnitGUID then
         local guid = Plain(UnitGUID("npc"))
         if type(guid) == "string" then
-            local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+            local kind, id = guid:match("^(%a+)%-[^%-]+%-[^%-]+%-[^%-]+%-[^%-]+%-(%d+)%-")
             if id then fields.npcID, fields.npcType = tonumber(id), kind end
         end
     end

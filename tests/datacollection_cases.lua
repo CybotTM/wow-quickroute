@@ -457,7 +457,9 @@ end)
 -------------------------------------------------------------------------------
 
 -- The dialog's NPC as the client gives it: UnitName("npc") and the creature
--- GUID, whose sixth part is the NPC ID.
+-- GUID, whose sixth part is the NPC ID. `guidServer` is the GUID's server ID
+-- part; 12.1.7 replaces it with an obfuscated value of unstated form.
+local guidServer = "3767"
 local function talkTo(name, npcID)
     local realName = _G.UnitName
     _G.UnitName = function(unit)
@@ -465,7 +467,7 @@ local function talkTo(name, npcID)
         return realName(unit)
     end
     _G.UnitGUID = function(unit)
-        if unit == "npc" and npcID then return "Creature-0-3767-1-1234-" .. npcID .. "-00006F2A1B" end
+        if unit == "npc" and npcID then return "Creature-0-" .. guidServer .. "-1-1234-" .. npcID .. "-00006F2A1B" end
         return nil
     end
 end
@@ -557,6 +559,21 @@ T:run(prefix .. "a teleport from an NPC's dialog is filed under the NPC, not a s
         t:assertEqual(string.format("npc:Creature:232267:%d:%.2f:%.2f", F.gossipTo.mapID, F.gossipTo.x, F.gossipTo.y), e.key,
             "keyed by the NPC, got " .. tostring(e.key))
         t:assertNil(DC.pendingCast, "nothing left in flight")
+    end)
+end)
+
+T:run(prefix .. "an NPC teleport keeps the NPC ID when the GUID's server ID is not a number", function(t)
+    withCollection(true, function()
+        -- Patch 12.1.7 obfuscates the server and spawn ID parts of creature
+        -- GUIDs (Warcraft Wiki, Patch 12.1.7/API changes); the form of the
+        -- new value is not stated, so letters must not lose the NPC ID.
+        guidServer = "9fA3c1"
+        local ok, err = pcall(delveBotCrossing, 2500479.9)
+        guidServer = "3767"
+        if not ok then error(err, 0) end
+        local e = list("unknownTeleports")[1]
+        t:assertEqual(232267, e and e.npcID, "the NPC ID from the GUID, got " .. tostring(e and e.npcID))
+        t:assertEqual("Creature", e and e.npcType, "the GUID's type, got " .. tostring(e and e.npcType))
     end)
 end)
 
