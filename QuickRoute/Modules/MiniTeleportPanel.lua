@@ -37,7 +37,7 @@ local PANEL_WIDTH = 420
 local ROW_HEIGHT = 24        -- plain rows: the "Ohne festen Ort" section and the mount row
 local JOURNAL_ROW_HEIGHT = 44
 local ICON_SIZE = 18
-local PADDING = 10           -- inside the wooden border, whose corners reach 6 px in
+local PADDING = 10           -- backdrop inset; the wood inset (WoodInset) grows from it
 local TITLE_HEIGHT = 24
 -- Content inset inside the wooden frame when its edge atlases report no size.
 local WOOD_FALLBACK_INSET = 28
@@ -511,7 +511,7 @@ function MiniTeleportPanel.ArtWindow(art, points, span, aspect)
     end
     if maxX < minX then minX, maxX, minY, maxY = 0.5, 0.5, 0.5, 0.5 end
     local lw, lh = art.layerWidth, art.layerHeight
-    -- A quarter tile of margin keeps a cross off the very edge.
+    -- Half a tile of margin keeps a cross off the very edge.
     local margin = art.tileWidth / 2
     local width = math_max(span, (maxX - minX) * lw + margin * 2, ((maxY - minY) * lh + margin * 2) * aspect)
     local height = width / aspect
@@ -1257,9 +1257,6 @@ local function CloseAfterUse()
     end)
 end
 
---- Get the icon texture for a teleport entry
--- @param entry table The teleport entry
--- @return string|number The icon texture path or ID
 -- The housing teleport shows the homestone of Blizzard's housing dashboard
 -- (Blizzard_HousingDashboardHouseUpgrade.xml, TeleportToHouseButton), not the
 -- spell's own icon, where the client has that atlas.
@@ -1286,6 +1283,9 @@ local function SetEntryIcon(tex, entry)
 end
 MiniTeleportPanel.SetEntryIcon = SetEntryIcon
 
+--- Get the icon texture for a teleport entry
+-- @param entry table The teleport entry
+-- @return string|number The icon texture path or ID
 function GetTeleportIcon(entry)
     if entry.isSpell then
         if C_Spell and C_Spell.GetSpellInfo then
@@ -1337,7 +1337,7 @@ local function ApplyStatus(element, entry)
 end
 
 -- Destinations without a fixed point that Blizzard's map legend has a
--- symbol for (MapLegendFrame.lua): the symbol goes before the destination,
+-- symbol for (MapLegendFrameData.lua): the symbol goes before the destination,
 -- so the kind of place reads at a glance next to the item's own icon.
 local DESTINATION_BADGES = {
     ["Random Delve"] = "delves-regular",

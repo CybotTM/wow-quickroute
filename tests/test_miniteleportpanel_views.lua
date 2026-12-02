@@ -273,6 +273,12 @@ for _, view in ipairs(VIEWS) do
             "a rebuild reuses the pooled textures (show " .. afterShow .. ", rebuild " .. afterRebuild .. ")")
         local rebuilt = P.elementById[STORMWIND]
         t:assertTrue(rebuilt ~= nil and rebuilt.dimmed == false, "the rebuild shows the ready teleport undimmed")
+        t:assertTrue(rebuilt ~= nil and rebuilt.icon._desaturated == false, "with its icon in colour")
+        -- A token on the map table has no map of its own; cards and journal rows do.
+        if rebuilt and rebuilt.mapView then
+            local tiles = rebuilt.mapView.tilesUsed or 0
+            t:assertTrue(tiles > 0 and rebuilt.mapView.tiles[1]._desaturated == false, "and its map in colour")
+        end
         P:Hide()
     end)
 end
@@ -287,6 +293,10 @@ T:run("MiniTP views: the tick updates the remaining time in place", function(t)
     local buttons = {}
     for i, btn in ipairs(P.secureButtons) do buttons[i] = btn end
     t:assertTrue(card.dimmed, "a card on cooldown is dimmed")
+    t:assertTrue(card.icon._desaturated == true, "its icon is grey")
+    local tiles = card.mapView and card.mapView.tilesUsed or 0
+    t:assertGreaterThan(tiles, 0, "its map has tiles")
+    t:assertTrue(tiles > 0 and card.mapView.tiles[1]._desaturated == true, "and they are grey")
     t:assertTrue(card.shade:IsShown(), "and shaded")
     MockWoW.config.baseTime = base + 600
     P:RefreshList()
@@ -619,7 +629,7 @@ T:run("MiniTP views: the journal lies on parchment when the atlas exists", funct
     P:Hide()
     QR.db.miniPanelView = P.VIEW_TILES
     P:Show()
-    t:assertFalse(P.frame.parchment:IsShown(), "and not on the map table")
+    t:assertFalse(P.frame.parchment:IsShown(), "and not on the tiles")
     P:Hide()
 end)
 
