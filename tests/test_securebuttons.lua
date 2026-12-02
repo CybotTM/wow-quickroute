@@ -627,6 +627,9 @@ end)
 -- for a granted ability. Verified in the client: the housing teleport 1233637
 -- reports IsSpellKnown=false with usable=true and the name "Nach Hause
 -- teleportieren", and clicking its button did nothing at all, with no error.
+-- The cast-by-name fallback tested here did not teleport 1233637 either (trace
+-- of 2026-11-22); ConfigureButton sends it through "teleporthome" when a house
+-- is known.
 -------------------------------------------------------------------------------
 
 T:run("SecureButtons: an unlearned spell is cast by name", function(t)

@@ -343,8 +343,10 @@ function SecureButtons:ConfigureForSpell(btn, spellID)
     -- IsSpellKnown=false with usable=true and the name "Nach Hause
     -- teleportieren". Clicking it did nothing at all, with no error.
     --
-    -- Casting by name works for both kinds, so the unknown case falls back to
-    -- a macro. The name comes from the client, so it is already localised.
+    -- So the unknown case falls back to casting by name in a macro. The name
+    -- comes from the client, so it is already localised. For 1233637 that did
+    -- not teleport either (no cast, no error in the trace of 2026-11-22), so
+    -- ConfigureButton sends it through "teleporthome" when a house is known.
     local known = IsSpellKnown and IsSpellKnown(spellID)
     if not known then
         local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
@@ -495,8 +497,9 @@ function SecureButtons:ConfigureButton(btn, id, sourceType, teleportData)
     btn:SetAttribute("*type3", "")
 
     local ok
-    -- The housing teleport goes through the secure "teleporthome" action
-    -- (C_Housing.TeleportHome), as on Blizzard's housing dashboard. A
+    -- The housing teleport goes through the secure "teleporthome" action of
+    -- SecureTemplates.lua, which calls C_Housing.TeleportHome, the call the
+    -- housing dashboard makes. A
     -- destination resolved to a plot carries its house; any other caller (the
     -- Quick Teleports popup lists the spell itself) uses the first house the
     -- client reported (PLAYER_HOUSE_LIST_UPDATED). Casting the spell by name
