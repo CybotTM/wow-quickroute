@@ -1751,16 +1751,22 @@ function MockWoW:Install()
     -- until the stack overflows. Past MAX_TIMER_DEPTH nested delayed timers
     -- the next one does not run; a test that needs such a wait queues
     -- C_Timer.After itself and advances the clock.
-    local timerDepth, MAX_TIMER_DEPTH = 0, 50
+    -- MockWoW.timerDepth counts the nesting; run_tests.lua resets it before
+    -- each file, since a callback that raises leaves it raised.
+    -- MockWoW.timersDropped counts the timers this limit dropped.
+    local MAX_TIMER_DEPTH = 50
+    MockWoW.timerDepth, MockWoW.timersDropped = 0, 0
     _G.C_Timer.After = function(delay, callback)
         if not callback then return end
-        if timerDepth >= MAX_TIMER_DEPTH and type(delay) == "number" and delay > 0 then return end
+        if MockWoW.timerDepth >= MAX_TIMER_DEPTH and type(delay) == "number" and delay > 0 then
+            MockWoW.timersDropped = MockWoW.timersDropped + 1
+            return
+        end
         -- No pcall: Lua 5.1 allows 200 nested C calls, and some tests chain
-        -- timers deeper than that. A callback that raises leaves the depth
-        -- raised until the next top-level timer returns to zero below.
-        timerDepth = timerDepth + 1
+        -- timers deeper than that ("C stack overflow").
+        MockWoW.timerDepth = MockWoW.timerDepth + 1
         callback()
-        timerDepth = timerDepth - 1
+        MockWoW.timerDepth = MockWoW.timerDepth - 1
     end
 
     -- NewTimer returns a cancelable timer object

@@ -457,6 +457,8 @@ else
             -- The mock's GetTime stands still, so the wait after a fight that
             -- an earlier file ended (QR.POST_COMBAT_GRACE) would never run out.
             QR.combatEndedAt = nil
+            -- A timer callback that raised leaves the mock's nesting count up.
+            MockWoW.timerDepth = 0
             local ok, runErr = pcall(chunk, TestFramework, QR, MockWoW)
             if not ok then
                 print("    ERROR running " .. basename .. ": " .. tostring(runErr))

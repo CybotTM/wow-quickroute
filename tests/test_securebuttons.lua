@@ -408,6 +408,8 @@ T:run("Combat lifecycle: error in callback does not block other callbacks", func
         handler(QR.combatFrame, "PLAYER_REGEN_ENABLED")
     end
 
+    -- Drop the raising callback, so later tests that end a fight print no error.
+    QR.SecureButtons.combatEndCallbacks = {}
     t:assertTrue(secondCallbackInvoked,
         "Second callback invoked despite first callback error")
 end)
@@ -493,10 +495,13 @@ T:run("QR:RegisterCombatCallback: error in one callback does not block others", 
 
     local secondEnterFired = false
     local secondLeaveFired = false
+    -- The callbacks stay registered for the rest of the run; they raise only
+    -- inside this test, so later tests that end a fight print no error.
+    local armed = true
 
     QR:RegisterCombatCallback(
-        function() error("enter error") end,
-        function() error("leave error") end
+        function() if armed then error("enter error") end end,
+        function() if armed then error("leave error") end end
     )
     QR:RegisterCombatCallback(
         function() secondEnterFired = true end,
@@ -509,6 +514,7 @@ T:run("QR:RegisterCombatCallback: error in one callback does not block others", 
     t:assertTrue(secondEnterFired, "Second enter callback fires despite first erroring")
 
     if handler then handler(QR.combatFrame, "PLAYER_REGEN_ENABLED") end
+    armed = false
     t:assertTrue(secondLeaveFired, "Second leave callback fires despite first erroring")
 end)
 
