@@ -444,3 +444,27 @@ T:run("CurrencyPopupButton: the bot stays after a fight while its popup is still
         end)
     end)
 end)
+
+T:run("CurrencyPopupButton: the bot's secure button hides itself in a fight", function(t)
+    withPopup({ transfer = true }, function(tokenFrame)
+        withBot(true, function()
+            local originalDriver = RegisterStateDriver
+            local calls = {}
+            RegisterStateDriver = function(frame, state, values)
+                calls[#calls + 1] = { frame = frame, state = state, values = values }
+            end
+            local ok, err = pcall(function()
+                CPB:Initialize()
+                tokenFrame:UpdatePopup(entry(DELVE))
+                tokenFrame:UpdatePopup(entry(KNOWN))
+                tokenFrame:UpdatePopup(entry(DELVE))
+            end)
+            RegisterStateDriver = originalDriver
+            if not ok then error(err, 0) end
+            t:assertEqual(1, #calls, "one driver for the reused button, got " .. #calls)
+            t:assertEqual(CPB.botButton, calls[1] and calls[1].frame, "on the bot's secure button")
+            t:assertEqual("visibility", calls[1] and calls[1].state, "Blizzard's protected visibility handler")
+            t:assertEqual("[combat] hide", calls[1] and calls[1].values, "hidden in a fight, never forced visible")
+        end)
+    end)
+end)

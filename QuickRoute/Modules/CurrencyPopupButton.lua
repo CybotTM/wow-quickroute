@@ -121,6 +121,12 @@ function CPB:GetBotButton()
     btn:SetSize(BUTTON_WIDTH, BUTTON_HEIGHT)
     btn:RegisterForClicks("AnyUp", "AnyDown")
     btn:Hide()
+    -- In a fight nothing can move or hide it, and the popup under it can
+    -- close or switch currency. Blizzard's secure driver hides it there, as
+    -- SecureButtons:ConfigureButton does for pool buttons. With no "show"
+    -- clause the driver never shows it; after the fight the overlay manager
+    -- shows it again only while it is attached to a visible popup button.
+    if RegisterStateDriver then RegisterStateDriver(btn, "visibility", "[combat] hide") end
     btn:SetScript("OnEnter", function(frame)
         GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
         GameTooltip:SetText(BotLabel(CPB.DELVE_BOT_SPELL), 1, 1, 1, 1, true)
