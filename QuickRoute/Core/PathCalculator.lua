@@ -469,11 +469,28 @@ function PathCalculator:BuildGraph()
     -- routes slower than the ones they displaced. Now the guard decides it.
     if not Pause() then return self.graph, self.lastBuildSucceeded == true end
 
-    local t_flight_edges = clock and clock()
+    -- One zone at a time, so the build can pause between zones: the pass took
+    -- up to 209 ms in one piece in the owner's retail trace of 2026-11-22 to
+    -- 2026-12-02.
+    local flightZones
     success, err = pcall(function()
-        self:AddFlightEdges()
+        flightZones = self:FlightZones()
     end)
-    Timed("flight-edges", t_flight_edges)
+    if success then
+        local flightAdded = 0
+        for index = 1, #(flightZones or {}) do
+            local started = clock and clock()
+            local ok, written = pcall(self.ConnectFlightZone, self, flightZones, index)
+            Timed("flight-edges", started)
+            success, err = ok, written
+            if not ok then break end
+            flightAdded = flightAdded + written
+            if not Pause() then return self.graph, self.lastBuildSucceeded == true end
+        end
+        if success and flightAdded > 0 then
+            QR:Debug(string_format("PathCalculator: %d flight edge(s)", flightAdded))
+        end
+    end
     if not success then
         QR:Error("AddFlightEdges failed: " .. tostring(err))
         buildSuccess = false
@@ -2409,14 +2426,18 @@ end
 -- does not measure the flight spline, height changes, intermediate stops, or
 -- shared coordinate origins across world maps. Network reachability is proven
 -- separately; the displayed time remains an estimate requiring client timing.
-function PathCalculator:AddFlightEdges()
+--- The flight zones AddFlightEdges pairs up: zones the graph models and the
+-- player has discovered, each with its anchor node. The anchor is chosen once
+-- per zone; the pass adds edges only, so no anchor changes while it runs.
+-- @return table Array of { mapID, point, anchor }
+function PathCalculator:FlightZones()
     if not QR.FlightPoints then
-        return
+        return {}
     end
     local known = self:GetKnownFlightZones()
     if not known then
         QR:Debug("PathCalculator: no flight point data from the client, skipping flight edges")
-        return
+        return {}
     end
 
     -- Only zones the graph already models AND the player has discovered.
@@ -2424,7 +2445,7 @@ function PathCalculator:AddFlightEdges()
     for uiMapID in pairs(QR.FlightPoints) do
         local point = self:FlightPointFor(uiMapID)
         if point and known[uiMapID] and next(self:NodesOnMap(uiMapID)) then
-            usable[#usable + 1] = { mapID = uiMapID, point = point }
+            usable[#usable + 1] = { mapID = uiMapID, point = point, anchor = self:FlightAnchorForMap(uiMapID) }
         end
     end
     -- No sort here on purpose. Iteration order does not reach the result:
@@ -2434,53 +2455,67 @@ function PathCalculator:AddFlightEdges()
     -- redden it. The order that DOES matter is the anchor choice, which
     -- FlightAnchorForMap sorts.
 
+    return usable
+end
+
+--- Write the flight edges between zone i and every later zone of `zones`.
+-- One call is one unit of the pass, so a sliced build can pause after it.
+-- @return number The number of edges written
+function PathCalculator:ConnectFlightZone(zones, i)
     local speed = QR.TravelTime.FLIGHT_SPEED
     local overhead = QR.TravelTime.FLIGHT_OVERHEAD
     local added = 0
-    for i = 1, #usable do
-        for j = i + 1, #usable do
-            local a, b = usable[i], usable[j]
-            if SameFlightNetwork(a, b) then
-                local nodeA = self:FlightAnchorForMap(a.mapID)
-                local nodeB = self:FlightAnchorForMap(b.mapID)
-                -- nodeA ~= nodeB is defence in depth, not covered code: no
-                -- two flight zones currently resolve to the same anchor (0
-                -- collisions over all 136), so removing it reddens nothing.
-                if nodeA and nodeB and nodeA ~= nodeB then
-                    local dx = a.point.worldX - b.point.worldX
-                    local dy = a.point.worldY - b.point.worldY
-                    local yards = math_sqrt(dx * dx + dy * dy)
-                    local seconds = overhead + yards / speed
-                    -- Each direction is decided on its own. The graph holds one
-                    -- edge per ordered pair and portals and one-way transports
-                    -- are written unpaired, so a bidirectional write guarded by
-                    -- the forward edge alone replaces a portal nobody looked at:
-                    -- Valdrakken -> The Waking Shores went from a 10s portal to
-                    -- a 101s flight that way, because the guard checked the
-                    -- other direction.
-                    --
-                    -- Each direction also gets its OWN data. Sharing one table
-                    -- made "from" mean the far end on half the edges: 301 of
-                    -- 599. That was invisible while nothing read it, and became
-                    -- a wrong waypoint the moment something did -- a player in
-                    -- Mount Hyjal was sent to Teldrassil to board the flight.
-                    -- Only the two map IDs. fromNode and toNode were carried
-                    -- here and read by nothing, which is the same shape as the
-                    -- unread x/y that let a transposed projection sit in the
-                    -- data for four review rounds.
-                    if self:WriteFlightEdge(nodeA, nodeB, seconds, {
-                        fromMapID = a.mapID, toMapID = b.mapID,
-                    }) then
-                        added = added + 1
-                    end
-                    if self:WriteFlightEdge(nodeB, nodeA, seconds, {
-                        fromMapID = b.mapID, toMapID = a.mapID,
-                    }) then
-                        added = added + 1
-                    end
+    for j = i + 1, #zones do
+        local a, b = zones[i], zones[j]
+        if SameFlightNetwork(a, b) then
+            local nodeA, nodeB = a.anchor, b.anchor
+            -- nodeA ~= nodeB is defence in depth, not covered code: no
+            -- two flight zones currently resolve to the same anchor (0
+            -- collisions over all 136), so removing it reddens nothing.
+            if nodeA and nodeB and nodeA ~= nodeB then
+                local dx = a.point.worldX - b.point.worldX
+                local dy = a.point.worldY - b.point.worldY
+                local yards = math_sqrt(dx * dx + dy * dy)
+                local seconds = overhead + yards / speed
+                -- Each direction is decided on its own. The graph holds one
+                -- edge per ordered pair and portals and one-way transports
+                -- are written unpaired, so a bidirectional write guarded by
+                -- the forward edge alone replaces a portal nobody looked at:
+                -- Valdrakken -> The Waking Shores went from a 10s portal to
+                -- a 101s flight that way, because the guard checked the
+                -- other direction.
+                --
+                -- Each direction also gets its OWN data. Sharing one table
+                -- made "from" mean the far end on half the edges: 301 of
+                -- 599. That was invisible while nothing read it, and became
+                -- a wrong waypoint the moment something did -- a player in
+                -- Mount Hyjal was sent to Teldrassil to board the flight.
+                -- Only the two map IDs. fromNode and toNode were carried
+                -- here and read by nothing, which is the same shape as the
+                -- unread x/y that let a transposed projection sit in the
+                -- data for four review rounds.
+                if self:WriteFlightEdge(nodeA, nodeB, seconds, {
+                    fromMapID = a.mapID, toMapID = b.mapID,
+                }) then
+                    added = added + 1
+                end
+                if self:WriteFlightEdge(nodeB, nodeA, seconds, {
+                    fromMapID = b.mapID, toMapID = a.mapID,
+                }) then
+                    added = added + 1
                 end
             end
         end
+    end
+    return added
+end
+
+--- Connect the zones the player can fly between, in one piece.
+function PathCalculator:AddFlightEdges()
+    local zones = self:FlightZones()
+    local added = 0
+    for i = 1, #zones do
+        added = added + self:ConnectFlightZone(zones, i)
     end
     if added > 0 then
         QR:Debug(string_format("PathCalculator: %d flight edge(s)", added))

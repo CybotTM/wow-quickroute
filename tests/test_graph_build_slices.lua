@@ -116,7 +116,8 @@ T:run("Graph build slices: the heavy passes pause after every unit, and the edge
         -- of its own: the pause counter moved since the previous unit.
         local TRQ = QR.TravelRequirements
         local saved = { routing = PC.ConnectViaContinentRouting, group = PC.ConnectSameMapGroup,
-            island = PC.ConnectIslandNode, spm = TRQ.StaticPhaseMaps, find = TRQ.FindPath }
+            island = PC.ConnectIslandNode, flight = PC.ConnectFlightZone,
+            spm = TRQ.StaticPhaseMaps, find = TRQ.FindPath }
         local last, units, shared = {}, {}, {}
         local function watch(kind, original)
             return function(...)
@@ -134,6 +135,11 @@ T:run("Graph build slices: the heavy passes pause after every unit, and the edge
         end
         PC.ConnectSameMapGroup = watch("group", saved.group)
         PC.ConnectIslandNode = watch("island", saved.island)
+        PC.ConnectFlightZone = watch("flight", saved.flight)
+        -- Every modeled flight master discovered, so the flight pass has units.
+        local savedKnown = PC.knownFlightZonesOverride
+        PC.knownFlightZonesOverride = {}
+        for mapID in pairs(QR.FlightPoints) do PC.knownFlightZonesOverride[mapID] = true end
         local afterPhaseMaps, atSearch
         TRQ.StaticPhaseMaps = function(...)
             local a, b = saved.spm(...)
@@ -153,8 +159,9 @@ T:run("Graph build slices: the heavy passes pause after every unit, and the edge
         end)
         PC.ConnectViaContinentRouting, PC.ConnectSameMapGroup = saved.routing, saved.group
         PC.ConnectIslandNode, TRQ.StaticPhaseMaps, TRQ.FindPath = saved.island, saved.spm, saved.find
+        PC.ConnectFlightZone, PC.knownFlightZonesOverride = saved.flight, savedKnown
         if not ok then error(err, 0) end
-        for _, kind in ipairs({ "routing", "group", "island" }) do
+        for _, kind in ipairs({ "routing", "group", "island", "flight" }) do
             t:assertGreaterThan(units[kind] or 0, 1, kind .. " ran more than once")
             t:assertNil(shared[kind], kind .. ": no two units shared a slice, shared " .. tostring(shared[kind]))
         end
@@ -169,6 +176,9 @@ T:run("Graph build slices: every step of a build is sampled in the trace", funct
     local savedTracing = D.IsTracing
     D.IsTracing = function() return true end
     D._perf = nil
+    local savedKnown = PC.knownFlightZonesOverride
+    PC.knownFlightZonesOverride = {}
+    for mapID in pairs(QR.FlightPoints) do PC.knownFlightZonesOverride[mapID] = true end
     local ok, err = pcall(function()
         PC.graphDirty = true
         PC:BuildGraph()
@@ -183,6 +193,8 @@ T:run("Graph build slices: every step of a build is sampled in the trace", funct
     end)
     D._perf = nil
     D.IsTracing = savedTracing
+    PC.knownFlightZonesOverride = savedKnown
+    PC.graphDirty = true
     if not ok then error(err, 0) end
 end)
 
