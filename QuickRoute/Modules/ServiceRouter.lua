@@ -198,7 +198,7 @@ function SR:ObserveMerchant()
     local character = GetCharacter()
     local guid = _G.UnitGUID("npc")
     if not character or (issecretvalue and issecretvalue(guid)) or type(guid) ~= "string" then return end
-    local npcID = tonumber(string_match(guid, "^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+    local npcID = tonumber(string_match(guid, "^Creature%-[^%-]+%-[^%-]+%-[^%-]+%-[^%-]+%-(%d+)%-"))
     if not npcID then return end -- no player/pet/vehicle vendors with unstable identity
     local mapID = C_Map.GetBestMapForUnit("player")
     if not IsFinite(mapID) or mapID <= 0 then return end

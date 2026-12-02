@@ -428,6 +428,25 @@ T:run(prefix .. "an NPC entry is written when the name and GUID are secret", fun
     end)
 end)
 
+T:run(prefix .. "an NPC entry keeps the NPC ID when the GUID's server ID is not a number", function(t)
+    withTrace(true, function()
+        -- Patch 12.1.7 obfuscates the server and spawn ID parts of creature
+        -- GUIDs; the form of the new value is not stated.
+        local savedGUID = _G.UnitGUID
+        _G.UnitGUID = function(unit)
+            if unit == "npc" then return "Creature-0-9fA3c1-1-1234-232267-x7Qe0b" end
+            return nil
+        end
+        local ok, err = pcall(function() MockWoW:FireEvent("MERCHANT_SHOW") end)
+        _G.UnitGUID = savedGUID
+        if not ok then error(err, 0) end
+        local merchant = find("event", function(e) return e.m == "MERCHANT_SHOW" end)
+        t:assertEqual(232267, merchant and merchant.f and merchant.f.npcID,
+            "the ID, got " .. tostring(merchant and merchant.f and merchant.f.npcID))
+        t:assertEqual("Creature", merchant and merchant.f and merchant.f.npcType, "and its type")
+    end)
+end)
+
 T:run(prefix .. "a waypoint auto-show records its trigger as the reason", function(t)
     withTrace(true, function()
         QR.db.autoDestination = true
