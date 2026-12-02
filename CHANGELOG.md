@@ -6,8 +6,8 @@
 - Route to a vendor from the currency window. The options popup of a currency in the Currency tab shows "QuickRoute to vendor" when a known vendor takes the currency. Without a vendor it offers "QuickRoute to seller" when this character has seen a merchant selling the currency, and "QuickRoute to Abundance" for the Shard of Dundun, which routes to the place of abundance that is active now.
 - Trader's Tender routes to the nearest Trading Post your faction can use, and the Nebulous Voidcore routes to Orin Straylight in Silvermoon City, who gives one a week through a quest.
 - For Untainted Mana-Crystals, the currency popup notes that Zah'ran appears only at the end of a Delve of tier 6 or higher, and offers a button that summons the Delve-O-Bot 7001 when the character knows it. The button hides itself in a fight.
-- Searching for a currency lists the vendors that take it, and selecting one routes there.
-- Twelve hearthstone toys from The War Within and Midnight, such as the Lightcalled Hearthstone, route to the bound inn. The Tome of Town Portal goes to the bound inn too, instead of Dalaran (Broken Isles).
+- Searching for a currency lists the vendors that take it, above the catalogue results, and selecting one routes there.
+- Twelve more hearthstone toys, such as the Lightcalled Hearthstone, route to the bound inn. The Tome of Town Portal goes to the bound inn too, instead of Dalaran (Broken Isles).
 - The route tab shows the route as a travel plan: one timeline node per step, a header for each continent with its step count and time, the current step marked "Now", and labelled buttons for it: "Use", "Set waypoint" and "Step not possible".
 - A compact route tracker below the minimap, switched on with "Compact" in the route toolbar and back with "Window". It keeps its own position.
 - A help overlay ("?" in the route toolbar) that explains six controls of the route window. It opens by itself the first time the route window is shown.
@@ -17,13 +17,14 @@
 ### Changed
 - The route tab has one toolbar row: the destination search, "Refresh", a pending dungeon offer, and "More", a menu with Multi-route, Currency vendors, Zone phases, Copy Debug and Zone Info.
 - The Quick Teleports popup closes after a teleport or "Summon Mount" is used. The first click on an equippable teleport that is not worn only equips it, so the popup stays open for the second click.
-- The quest tracker's teleport buttons calculate their routes as background work of at most 2 ms per frame, wait while in combat and for 10 seconds after a fight, and start at most 20 routes a minute.- Interface bumped to 120107 for WoW 12.1.7, so the client no longer lists the addon as out of date. The NPC ID is still read from a creature GUID after 12.1.7 obscures its server and spawn parts.
+- The quest tracker's teleport buttons calculate their routes as background work of 2 ms per frame (6 ms while a route you asked for waits behind it). They wait while in combat and for 10 seconds after a fight unless such a route waits, start at most 20 routes a minute, and are not recalculated inside a dungeon, raid, scenario, battleground or arena.
+- Interface bumped to 120107 for WoW 12.1.7, so the client no longer lists the addon as out of date. The NPC ID is still read from a creature GUID after 12.1.7 obscures its server and spawn parts.
 - The diagnostic trace keeps its log lines in a ring of their own and folds repeats, so background logging no longer pushes out window, waypoint and event entries. The save reminder's fill bar starts at 0 % after every reload.
 
 ### Fixed
 - Open the route window by itself only when the new waypoint lies in another zone than the player. Before, accepting or turning in a quest opened it in the quest giver's dialog. On WoW Forever an Alliance character is also routed through the portal in Dalaran to Stormwind.
 - "Teleport Home" in the Quick Teleports popup teleports to the player's house. Before, the row did nothing.
-- Offer the Potion of Venomous Return only for a route that starts inside the Vaults of Atal'Utek, the only place it works.
+- Offer the Potion of Venomous Return only for a route that starts inside the Vaults of Atal'Utek, the only place it works. The travel observations record a teleport use the game refuses, so other items with such a limit can be found.
 - A teleport started from an NPC's dialog is filed under that NPC in the travel observations, not under a spell cast just before it.
 
 ## [1.22.0] - 2026-11-10
