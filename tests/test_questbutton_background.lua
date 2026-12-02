@@ -34,6 +34,9 @@ local function withButtons(body)
     PC.graphDirty = false
     PC:CancelAsync()
     PC.asyncRunning, PC.asyncQueue = nil, {}
+    -- An earlier file may have fired the end of a fight under the mock's timer
+    -- limit, which leaves the post-combat wait marked as scheduled.
+    QTB._graceTimer = nil
 
     local state = { routes = {}, yield = false, queue = {} }
     C_Timer.After = function(_, callback) state.queue[#state.queue + 1] = callback end
@@ -390,4 +393,19 @@ T:run("Quest button background: after a fight the refresh waits and runs once wh
         QR.combatEndedAt = nil
         if not ok then error(err, 0) end
     end)
+end)
+
+T:run("Quest button background: the wait after a fight ends under the mock's immediate timer", function(t)
+    local cfg = MockWoW.config
+    local saved = { enabled = QTB.enabled, initialized = QTB.initialized, combat = cfg.inCombatLockdown }
+    QTB.enabled, QTB.initialized, cfg.inCombatLockdown = true, true, false
+    QTB._graceTimer = nil
+    QR.combatEndedAt = cfg.baseTime
+    -- C_Timer.After runs at once and GetTime stands still, so the timer that
+    -- waits out QR.POST_COMBAT_GRACE schedules itself again from its own
+    -- callback. The mock stops that chain instead of overflowing the stack.
+    local ok, err = pcall(QTB.RefreshButtons, QTB)
+    QR.combatEndedAt, QTB._graceTimer = nil, nil
+    QTB.enabled, QTB.initialized, cfg.inCombatLockdown = saved.enabled, saved.initialized, saved.combat
+    t:assertTrue(ok, "the refresh returns: " .. tostring(err))
 end)

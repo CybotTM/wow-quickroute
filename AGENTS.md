@@ -189,6 +189,12 @@ the call that asked for it, so a test of what happens *while* a search runs
 drains itself. `tests/test_routingapi.lua` (`withDriver`) and
 `tests/test_poirouting.lua` (`withQueuedSearch`) show the shape.
 
+The mock's `C_Timer.After` runs its callback at once while `GetTime` stands
+still, so code that waits for time to pass by scheduling itself again (the
+quest buttons after a fight, `QR.POST_COMBAT_GRACE`) would recurse. Past 50
+nested delayed timers the mock drops the next one; a test of such a wait
+queues `C_Timer.After` itself and moves `MockWoW.config.baseTime`.
+
 Code that calls `CalculatePath` directly, such as `MultiRoute:SelectNext`, needs
 a stub that does not yield: the call sits inside `pcall`, which swallows the
 yield error, so the path is skipped and an assertion about its effect holds for
