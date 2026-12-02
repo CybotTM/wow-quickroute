@@ -343,8 +343,10 @@ function SecureButtons:ConfigureForSpell(btn, spellID)
     -- IsSpellKnown=false with usable=true and the name "Nach Hause
     -- teleportieren". Clicking it did nothing at all, with no error.
     --
-    -- Casting by name works for both kinds, so the unknown case falls back to
-    -- a macro. The name comes from the client, so it is already localised.
+    -- So the unknown case falls back to casting by name in a macro. The name
+    -- comes from the client, so it is already localised. For 1233637 that did
+    -- not teleport either (no cast, no error in the trace of 2026-11-22), so
+    -- ConfigureButton sends it through "teleporthome" when a house is known.
     local known = IsSpellKnown and IsSpellKnown(spellID)
     if not known then
         local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
@@ -495,8 +497,20 @@ function SecureButtons:ConfigureButton(btn, id, sourceType, teleportData)
     btn:SetAttribute("*type3", "")
 
     local ok
-    if id == 1233637 and type(teleportData) == "table" and type(teleportData.housing) == "table" then
-        local house = teleportData.housing
+    -- The housing teleport goes through the secure "teleporthome" action of
+    -- SecureTemplates.lua, which calls C_Housing.TeleportHome, the call the
+    -- housing dashboard makes. A
+    -- destination resolved to a plot carries its house; any other caller (the
+    -- Quick Teleports popup lists the spell itself) uses the first house the
+    -- client reported (PLAYER_HOUSE_LIST_UPDATED). Casting the spell by name
+    -- did nothing in the client on 2026-11-22: no cast, no error.
+    local housing = type(teleportData) == "table" and teleportData.housing
+    if id == 1233637 and type(housing) ~= "table" then
+        local houses = QR.TeleportDestinations and QR.TeleportDestinations.houses
+        housing = type(houses) == "table" and houses[1] or nil
+    end
+    if id == 1233637 and type(housing) == "table" then
+        local house = housing
         local neighborhood, guid, plot = house.neighborhoodGUID, house.houseGUID, house.plotID
         if (issecretvalue and (issecretvalue(neighborhood) or issecretvalue(guid) or issecretvalue(plot)))
             or type(neighborhood) ~= "string" or neighborhood == ""
