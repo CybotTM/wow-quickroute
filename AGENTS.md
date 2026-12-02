@@ -80,7 +80,7 @@ QuickRoute/
     ServiceRouter.lua     → Routing to service POIs
     EncounterJournalButton.lua → Teleport button in the Encounter Journal
     Abundance.lua         → The active place of abundance (Shard of Dundun), from the Abundant Harvest map events
-    CurrencyPopupButton.lua → "QuickRoute to vendor" in the currency window's options popup ("to seller" when only a merchant selling it, or a CurrencySources NPC, is known)
+    CurrencyPopupButton.lua → "QuickRoute to vendor" in the currency window's options popup ("to seller" when only a merchant selling it, or a CurrencySources NPC, is known; for a currency in CPB.DELVE_CURRENCIES, whose vendor appears only in Delves, a note and the Delve-O-Bot's summon as a secure overlay)
     SettingsPanel.lua     → Settings UI (native Settings API, vertical layout)
     SettingsHeader.lua    → Section headers for the settings panel
     RoutingAPI.lua        → QuickRouteAPI, the versioned contract other
