@@ -375,3 +375,71 @@ T:run("CurrencyPopupButton: a vendor seen taking a Delve currency wins over the 
         end)
     end)
 end)
+
+local function withCombat(fn)
+    local saved = MockWoW.config.inCombatLockdown
+    local ok, err = pcall(fn, function(on)
+        MockWoW.config.inCombatLockdown = on
+        if not on then
+            local handler = QR.combatFrame and QR.combatFrame:GetScript("OnEvent")
+            if handler then handler(QR.combatFrame, "PLAYER_REGEN_ENABLED") end
+        end
+    end)
+    MockWoW.config.inCombatLockdown = saved
+    if not ok then error(err, 0) end
+end
+
+T:run("CurrencyPopupButton: a currency switched to in a fight loses the bot when the fight ends", function(t)
+    withPopup({ transfer = true }, function(tokenFrame)
+        withBot(true, function()
+            withCombat(function(combat)
+                local base = QR.SecureButtons:GetActiveOverlayCount()
+                CPB:Initialize()
+                tokenFrame:UpdatePopup(entry(DELVE))
+                combat(true)
+                tokenFrame:UpdatePopup(entry(KNOWN))
+                t:assertEqual(base + 1, QR.SecureButtons:GetActiveOverlayCount(), "in the fight the bot stays")
+                combat(false)
+                t:assertEqual(base, QR.SecureButtons:GetActiveOverlayCount(), "after it the bot is off")
+                t:assertFalse(CPB.botButton:IsShown(), "and hidden")
+                local routed
+                SR.RouteToCurrency = function(_, query) routed = query end
+                CPB.button:GetScript("OnClick")(CPB.button)
+                t:assertEqual(KNOWN, routed, "a click routes to that currency's vendor")
+            end)
+        end)
+    end)
+end)
+
+T:run("CurrencyPopupButton: a popup closed in a fight loses the bot when the fight ends", function(t)
+    withPopup({ transfer = true }, function(tokenFrame, popup)
+        withBot(true, function()
+            withCombat(function(combat)
+                local base = QR.SecureButtons:GetActiveOverlayCount()
+                CPB:Initialize()
+                popup:Show()
+                tokenFrame:UpdatePopup(entry(DELVE))
+                combat(true)
+                popup:Hide()
+                combat(false)
+                t:assertEqual(base, QR.SecureButtons:GetActiveOverlayCount(), "the bot is off")
+            end)
+        end)
+    end)
+end)
+
+T:run("CurrencyPopupButton: the bot stays after a fight while its popup is still open", function(t)
+    withPopup({ transfer = true }, function(tokenFrame, popup)
+        withBot(true, function()
+            withCombat(function(combat)
+                local base = QR.SecureButtons:GetActiveOverlayCount()
+                CPB:Initialize()
+                popup:Show()
+                tokenFrame:UpdatePopup(entry(DELVE))
+                combat(true)
+                combat(false)
+                t:assertEqual(base + 1, QR.SecureButtons:GetActiveOverlayCount(), "the bot still covers its button")
+            end)
+        end)
+    end)
+end)

@@ -247,9 +247,24 @@ function CPB:Hook()
     return true
 end
 
+--- After a fight: take the bot's secure button off unless it still covers
+-- the bot's own label. In a fight the popup can switch to another currency or
+-- close, and neither can move a secure frame then.
+function CPB:OnCombatEnd()
+    local popup = _G.TokenFramePopup
+    if self.kind == "delve" and popup and popup:IsVisible() and self.button and self.button:IsVisible() then
+        return
+    end
+    self:DetachBot()
+end
+
 function CPB:Initialize()
     if self.initialized then return end
     self.initialized = true
+    if not self.combatRegistered and QR.RegisterCombatCallback then
+        self.combatRegistered = true
+        QR:RegisterCombatCallback(nil, function() CPB:OnCombatEnd() end)
+    end
     if self:Hook() then return end
     local eventFrame = CreateFrame("Frame")
     eventFrame:RegisterEvent("ADDON_LOADED")
