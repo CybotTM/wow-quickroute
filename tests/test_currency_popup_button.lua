@@ -390,11 +390,12 @@ local function withCombat(fn)
 end
 
 T:run("CurrencyPopupButton: a currency switched to in a fight loses the bot when the fight ends", function(t)
-    withPopup({ transfer = true }, function(tokenFrame)
+    withPopup({ transfer = true }, function(tokenFrame, popup)
         withBot(true, function()
             withCombat(function(combat)
                 local base = QR.SecureButtons:GetActiveOverlayCount()
                 CPB:Initialize()
+                popup:Show()
                 tokenFrame:UpdatePopup(entry(DELVE))
                 combat(true)
                 tokenFrame:UpdatePopup(entry(KNOWN))
