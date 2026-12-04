@@ -19,7 +19,10 @@ local function reinitializePool()
     QR.SecureButtons.initialized = false
     QR.SecureButtons.pendingReleases = nil
     QR.SecureButtons.combatEndCallbacks = {}
-    QR.SecureButtons.combatEventsRegistered = false
+    -- combatEventsRegistered stays as it is. QR keeps its combat handlers in a
+    -- list the tests cannot reach, so clearing the flag added one more
+    -- leave-combat handler per re-initialization, and each handler ran every
+    -- combat-end callback again: an erroring callback printed 20 times.
     QR.SecureButtons:Initialize()
 end
 
@@ -369,9 +372,9 @@ T:run("Combat lifecycle: combat end callbacks are invoked", function(t)
     reinitializePool()
 
     -- Register a combat end callback
-    local callbackInvoked = false
+    local invocations = 0
     QR.SecureButtons:RegisterCombatEndCallback(function()
-        callbackInvoked = true
+        invocations = invocations + 1
     end)
 
     -- Fire combat end via the centralized combatFrame handler
@@ -382,7 +385,7 @@ T:run("Combat lifecycle: combat end callbacks are invoked", function(t)
         handler(QR.combatFrame, "PLAYER_REGEN_ENABLED")
     end
 
-    t:assertTrue(callbackInvoked, "Combat end callback was invoked")
+    t:assertEqual(1, invocations, "Combat end callback ran once for one combat end")
 end)
 
 T:run("Combat lifecycle: error in callback does not block other callbacks", function(t)
