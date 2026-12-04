@@ -177,6 +177,16 @@ jobs:
             exit 0
           fi
 
+          # GitHub refuses a merge with this job's token when the pull request
+          # changes a workflow file, and every GitHub Actions update does. Such
+          # a pull request is left for a human, without a failing check.
+          WORKFLOW_FILES=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" \
+            | jq -r '[.[][] | .filename | select(startswith(".github/workflows/"))] | join(", ")')
+          if [ -n "$WORKFLOW_FILES" ]; then
+            echo "::notice::Pull request changes workflow files ($WORKFLOW_FILES); leaving it for a human."
+            exit 0
+          fi
+
           # Every check run on the head commit except this job itself. Only the
           # newest run per name counts (filter=latest), so a re-run replaces a
           # failed attempt.
