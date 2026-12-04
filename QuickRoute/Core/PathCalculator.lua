@@ -85,7 +85,11 @@ end
 --- Resolve a parent-map click without changing the location it represents.
 -- Map IDs and normalized coordinates form one value; never relabel coordinates.
 -- Returns the original point if the client cannot project it, nil for bad input.
-function PathCalculator:ResolveMapPosition(mapID, x, y)
+-- A continent can hold another continent-level map: Eastern Kingdoms (13)
+-- holds Quel'Thalas (2537). A point on such a map is projected again, at most
+-- MAX_CONTINENT_DEPTH times, until it reaches a map below continent level.
+local MAX_CONTINENT_DEPTH = 3
+function PathCalculator:ResolveMapPosition(mapID, x, y, depth)
     if not IsMapID(mapID) or not IsCoordinate(x) or not IsCoordinate(y) then return nil end
     if not (C_Map and C_Map.GetMapInfo and C_Map.GetMapInfoAtPosition
         and C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then
@@ -123,7 +127,16 @@ function PathCalculator:ResolveMapPosition(mapID, x, y)
         local px, py = pos:GetXY()
         if IsCoordinate(px) and IsCoordinate(py) then return resolvedID, px, py end
     end)
-    if ok and childMapID then return childMapID, childX, childY end
+    if ok and childMapID then
+        depth = depth or 0
+        if depth < MAX_CONTINENT_DEPTH then
+            local infoOK, childInfo = pcall(C_Map.GetMapInfo, childMapID)
+            if infoOK and childInfo and childInfo.mapType and childInfo.mapType <= 2 then
+                return self:ResolveMapPosition(childMapID, childX, childY, depth + 1)
+            end
+        end
+        return childMapID, childX, childY
+    end
     return mapID, x, y
 end
 
