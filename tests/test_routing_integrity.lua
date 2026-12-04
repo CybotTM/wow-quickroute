@@ -165,6 +165,41 @@ T:run("Routing integrity: continent points transform coordinates with their map"
     end)
 end)
 
+T:run("Routing integrity: a continent point inside a nested continent resolves to the zone", function(t)
+    -- From the owner's trace of 2026-12-04: a quest point at (0.5624, 0.1374)
+    -- on Eastern Kingdoms (13) lies in Quel'Thalas (2537), which the client
+    -- also reports as continent-level. One projection stopped at 2537, a map
+    -- with no routing nodes, and the route failed with "no_connection".
+    isolated(function(replace)
+        replace(_G, "CreateVector2D", function(x, y)
+            return { x = x, y = y, GetXY = function(self) return self.x, self.y end }
+        end)
+        local mapTypes = { [13] = 2, [2537] = 2, [2393] = 3 }
+        local children = { [13] = 2537, [2537] = 2393 }
+        replace(C_Map, "GetMapInfo", function(mapID) return { mapID = mapID, mapType = mapTypes[mapID] } end)
+        replace(C_Map, "GetMapInfoAtPosition", function(mapID)
+            return children[mapID] and { mapID = children[mapID] } or nil
+        end)
+        replace(C_Map, "GetWorldPosFromMapPos", function(_, pos) return 0, CreateVector2D(pos.x, pos.y) end)
+        local projected = { [2537] = { 0.26, 0.38 }, [2393] = { 0.45, 0.55 } }
+        replace(C_Map, "GetMapPosFromWorldPos", function(_, _, targetMap)
+            local p = projected[targetMap]
+            return targetMap, CreateVector2D(p[1], p[2])
+        end)
+
+        local mapID, x, y = QR.PathCalculator:ResolveMapPosition(13, 0.5624, 0.1374)
+        t:assertEqual(2393, mapID, "the point resolves through Quel'Thalas to the zone")
+        t:assertEqual(0.45, x, "with the zone's X")
+        t:assertEqual(0.55, y, "and the zone's Y")
+
+        children[2537] = nil
+        mapID, x, y = QR.PathCalculator:ResolveMapPosition(13, 0.5624, 0.1374)
+        t:assertEqual(2537, mapID, "without a zone below, the inner continent point is kept")
+        t:assertEqual(0.26, x, "with its X")
+        t:assertEqual(0.38, y, "and its Y")
+    end)
+end)
+
 T:run("Routing integrity: zone travel minimizes time rather than hop count", function(t)
     isolated(function(replace)
         replace(QR, "ZoneToContinent", { [1] = "TEST", [2] = "TEST", [3] = "TEST", [4] = "TEST" })
