@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.23.1] - 2026-12-04
+
+### Fixed
+- Route to a destination in Quel'Thalas, such as a quest objective near Silvermoon City, when the game gives the point on the Eastern Kingdoms map. Before, the route search stopped on the Quel'Thalas map and found no way.
+
 ## [1.23.0] - 2026-12-03
 
 ### Added
