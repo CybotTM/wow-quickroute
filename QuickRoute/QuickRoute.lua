@@ -277,12 +277,12 @@ function QR:OnPlayerLogin()
     end)
 end
 
+-- The login builds the graph across frames (PathCalculator:BuildGraphAsync).
+-- In one piece it took 140 to 245 ms of the frame in which the other addons
+-- start as well. A route asked for before the build ends builds the graph
+-- itself, as before.
 function QR:InitializeGraph()
-    QR.PathCalculator:BuildGraph()
-    if self.debugMode then
-        local L = self.L
-        QR:Debug(L and L["TRAVEL_GRAPH_BUILT"] or "Travel graph built")
-    end
+    QR.PathCalculator:BuildGraphAsync()
 end
 
 function QR:ScanPlayerTeleports()

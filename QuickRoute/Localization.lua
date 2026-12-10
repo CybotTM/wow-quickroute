@@ -75,7 +75,6 @@ L["DESTINATION_NOT_REACHABLE"] = "Destination not reachable with current telepor
 -- Debug
 L["DEBUG_MODE_ENABLED"] = "Debug mode enabled"
 L["DEBUG_MODE_DISABLED"] = "Debug mode disabled"
-L["TRAVEL_GRAPH_BUILT"] = "Travel graph built"
 L["FOUND_TELEPORTS"] = "Found %d teleport methods"
 L["UI_INITIALIZED"] = "UI initialized"
 L["TELEPORT_PANEL_INITIALIZED"] = "TeleportPanel initialized"
@@ -727,7 +726,6 @@ if GetLocale() == "deDE" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "Debug-Modus aktiviert"
     L["DEBUG_MODE_DISABLED"] = "Debug-Modus deaktiviert"
-    L["TRAVEL_GRAPH_BUILT"] = "Reisegraph erstellt"
     L["FOUND_TELEPORTS"] = "%d Teleportmethoden gefunden"
     L["UI_INITIALIZED"] = "UI initialisiert"
     L["TELEPORT_PANEL_INITIALIZED"] = "TeleportPanel initialisiert"
@@ -1148,7 +1146,6 @@ if GetLocale() == "frFR" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "Mode debug activé"
     L["DEBUG_MODE_DISABLED"] = "Mode debug désactivé"
-    L["TRAVEL_GRAPH_BUILT"] = "Graphe de voyage construit"
     L["FOUND_TELEPORTS"] = "%d méthodes de téléportation trouvées"
     L["UI_INITIALIZED"] = "Interface initialisée"
     L["TELEPORT_PANEL_INITIALIZED"] = "Panneau de téléportation initialisé"
@@ -1506,7 +1503,6 @@ if esLocale == "esES" or esLocale == "esMX" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "Modo debug activado"
     L["DEBUG_MODE_DISABLED"] = "Modo debug desactivado"
-    L["TRAVEL_GRAPH_BUILT"] = "Grafo de viaje construido"
     L["FOUND_TELEPORTS"] = "%d métodos de teletransporte encontrados"
     L["UI_INITIALIZED"] = "Interfaz inicializada"
     L["TELEPORT_PANEL_INITIALIZED"] = "Panel de teletransporte inicializado"
@@ -1863,7 +1859,6 @@ if GetLocale() == "ptBR" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "Modo debug ativado"
     L["DEBUG_MODE_DISABLED"] = "Modo debug desativado"
-    L["TRAVEL_GRAPH_BUILT"] = "Grafo de viagem construído"
     L["FOUND_TELEPORTS"] = "%d métodos de teletransporte encontrados"
     L["UI_INITIALIZED"] = "Interface inicializada"
     L["TELEPORT_PANEL_INITIALIZED"] = "Painel de teletransporte inicializado"
@@ -2220,7 +2215,6 @@ if GetLocale() == "ruRU" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "Режим отладки включён"
     L["DEBUG_MODE_DISABLED"] = "Режим отладки отключён"
-    L["TRAVEL_GRAPH_BUILT"] = "Граф путешествий построен"
     L["FOUND_TELEPORTS"] = "Найдено %d способов телепортации"
     L["UI_INITIALIZED"] = "Интерфейс инициализирован"
     L["TELEPORT_PANEL_INITIALIZED"] = "Панель телепортации инициализирована"
@@ -2577,7 +2571,6 @@ if GetLocale() == "koKR" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "디버그 모드 활성화됨"
     L["DEBUG_MODE_DISABLED"] = "디버그 모드 비활성화됨"
-    L["TRAVEL_GRAPH_BUILT"] = "여행 그래프 생성됨"
     L["FOUND_TELEPORTS"] = "%d개의 순간이동 수단 발견"
     L["UI_INITIALIZED"] = "UI 초기화됨"
     L["TELEPORT_PANEL_INITIALIZED"] = "순간이동 패널 초기화됨"
@@ -2934,7 +2927,6 @@ if GetLocale() == "zhCN" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "调试模式已启用"
     L["DEBUG_MODE_DISABLED"] = "调试模式已禁用"
-    L["TRAVEL_GRAPH_BUILT"] = "旅行图已构建"
     L["FOUND_TELEPORTS"] = "发现 %d 种传送方式"
     L["UI_INITIALIZED"] = "界面已初始化"
     L["TELEPORT_PANEL_INITIALIZED"] = "传送面板已初始化"
@@ -3291,7 +3283,6 @@ if GetLocale() == "zhTW" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "偵錯模式已啟用"
     L["DEBUG_MODE_DISABLED"] = "偵錯模式已停用"
-    L["TRAVEL_GRAPH_BUILT"] = "旅行圖已建立"
     L["FOUND_TELEPORTS"] = "發現 %d 種傳送方式"
     L["UI_INITIALIZED"] = "介面已初始化"
     L["TELEPORT_PANEL_INITIALIZED"] = "傳送面板已初始化"
@@ -3648,7 +3639,6 @@ if GetLocale() == "itIT" then
     -- Debug
     L["DEBUG_MODE_ENABLED"] = "Modalità debug attivata"
     L["DEBUG_MODE_DISABLED"] = "Modalità debug disattivata"
-    L["TRAVEL_GRAPH_BUILT"] = "Grafo di viaggio costruito"
     L["FOUND_TELEPORTS"] = "%d metodi di teletrasporto trovati"
     L["UI_INITIALIZED"] = "Interfaccia inizializzata"
     L["TELEPORT_PANEL_INITIALIZED"] = "Pannello teletrasporto inizializzato"
