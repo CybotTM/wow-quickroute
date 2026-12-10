@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.23.2] - 2026-12-10
+
+### Changed
+- Login no longer holds a frame for the travel graph. QuickRoute built the graph in one piece 2 seconds after login, which took 140 to 245 ms in the frame where other addons start too. It now builds the graph across frames in the background. A route asked for before the build ends waits for it.
+
 ## [1.23.1] - 2026-12-04
 
 ### Fixed
