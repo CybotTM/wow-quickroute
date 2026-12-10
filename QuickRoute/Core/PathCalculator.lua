@@ -1422,6 +1422,7 @@ local CONSUMER = {
     ROUTE_PANEL = "route_panel",
     DUNGEON_OFFER = "dungeon_offer",
     API = "api",
+    GRAPH_BUILD = "graph_build",
 }
 QR.ROUTE_CONSUMER = CONSUMER
 
@@ -1549,6 +1550,28 @@ function PathCalculator:CalculatePathAsync(destMapID, destX, destY, destTitle, c
     return generation
 end
 
+--- Build the graph across frames, as a background request.
+-- Nobody waits for the result, so it runs at BACKGROUND_BUDGET_MS and pauses
+-- between the steps of the build (BuildGraph). The login uses it: built in one
+-- piece, the graph held a frame for 140 to 245 ms in the retail trace of
+-- 2026-12-03 to 2026-12-10, in the frame where the other addons start too.
+-- A newer request of the same kind replaces a queued one.
+-- @return number The generation of this request
+function PathCalculator:BuildGraphAsync()
+    local generation = (self.asyncGeneration or 0) + 1
+    self.asyncGeneration = generation
+    self:SupersedeConsumer(CONSUMER.GRAPH_BUILD)
+    self.asyncQueue = self.asyncQueue or {}
+    table_insert(self.asyncQueue, {
+        generation = generation,
+        consumer = CONSUMER.GRAPH_BUILD,
+        background = true,
+        work = function() return self:BuildGraph() end,
+    })
+    if not self.asyncRunning then self:StepAsync() end
+    return generation
+end
+
 --- Start the next queued request, if any and if nothing is running.
 function PathCalculator:StepAsync()
     if self.asyncRunning then return end
@@ -1561,7 +1584,7 @@ function PathCalculator:StepAsync()
     -- so only a rebuild by somebody else leaves the two apart.
     pending.graphBuild = self.graphBuild or 0
     pending.startedAt = GetTime and GetTime() or nil
-    pending.thread = coroutine.create(function()
+    pending.thread = coroutine.create(pending.work or function()
         return self:CalculatePath(pending.args[1], pending.args[2], pending.args[3], pending.args[4])
     end)
     self.asyncRunning = pending
@@ -1648,6 +1671,17 @@ function PathCalculator:ResumeAsync()
     end
 
     self.asyncRunning = nil
+    -- A graph build has no route and nobody to tell; BuildGraph has written
+    -- its own samples and log lines.
+    if running.work then
+        if not ok then QR:Error("Asynchronous graph build failed: " .. tostring(route)) end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function() self:StepAsync() end)
+        else
+            self:StepAsync()
+        end
+        return
+    end
     if not ok then
         QR:Error("Asynchronous route calculation failed: " .. tostring(route))
         route, failure = nil, { reason = self.FAILURE.INTERNAL_ERROR, retryable = false }

@@ -207,6 +207,50 @@ T:run("Graph build slices: a mount or flight event names itself as the build's r
     PC.graphDirty = true
 end)
 
+T:run("Graph build slices: the login build runs across frames and ends with a clean graph", function(t)
+    local savedBackground = PC.BACKGROUND_BUDGET_MS
+    local ok, err = pcall(withDriver, function(drain)
+        PC.BACKGROUND_BUDGET_MS = 0 -- every pause point pauses
+        PC.graph, PC.nodeIndex, PC.graphDirty = nil, nil, true
+        local pauses, slices = PC.graphPauses or 0, 0
+        local savedResume = PC.ResumeAsync
+        PC.ResumeAsync = function(...) slices = slices + 1; return savedResume(...) end
+        QR:InitializeGraph()
+        t:assertNotNil(PC.asyncRunning, "the login returns while the build is parked between two slices")
+        t:assertNil(PC.graph, "and nobody sees a half-built graph")
+        drain()
+        PC.ResumeAsync = savedResume
+        t:assertNil(PC.asyncRunning, "the build finished")
+        t:assertGreaterThan(slices, 12, "in more than 12 slices, got " .. slices)
+        t:assertGreaterThan((PC.graphPauses or 0) - pauses, 12, "with a pause between them")
+        t:assertNotNil(PC.graph, "the graph is published at the end")
+        t:assertFalse(PC.graphDirty, "and clean")
+        local sliced = edgeList(PC.graph)
+        PC.graphDirty = true
+        PC:BuildGraph()
+        local whole = edgeList(PC.graph)
+        t:assertEqual(table.concat(whole, "\n"), table.concat(sliced, "\n"), "edge for edge as a build in one piece")
+    end)
+    PC.BACKGROUND_BUDGET_MS = savedBackground
+    if not ok then error(err, 0) end
+end)
+
+T:run("Graph build slices: a route asked for while the login build runs waits for it", function(t)
+    local savedBackground = PC.BACKGROUND_BUDGET_MS
+    local ok, err = pcall(withDriver, function(drain)
+        PC.BACKGROUND_BUDGET_MS, PC.FRAME_BUDGET_MS = 0, 0
+        PC.graph, PC.nodeIndex, PC.graphDirty = nil, nil, true
+        QR:InitializeGraph()
+        local route
+        PC:CalculatePathAsync(84, 0.6, 0.6, nil, function(r) route = r end)
+        drain()
+        t:assertNotNil(route, "the route is answered")
+        t:assertNotNil(PC.graph, "on the graph the login built")
+    end)
+    PC.BACKGROUND_BUDGET_MS = savedBackground
+    if not ok then error(err, 0) end
+end)
+
 T:run("Graph build slices: outside the driver a build runs in one piece", function(t)
     local pauses = PC.graphPauses or 0
     PC.graphDirty = true
