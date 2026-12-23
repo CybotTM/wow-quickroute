@@ -94,21 +94,40 @@ T:run("Teleport eligibility: toy API rejection and unknown answers never appear 
     end)
 end)
 
-T:run("Teleport eligibility: the mini panel excludes collected racial and rejected toys", function(t)
+T:run("Teleport eligibility: TeleportPanel excludes collected racial and rejected toys", function(t)
     Isolated(function(set)
         Race(set, "Human")
         MockWoW.config.ownedToys[211788] = true
         MockWoW.config.ownedToys[140192] = true
         set(C_ToyBox, "IsToyUsable", function(id) return id == 211788 end)
-        local panel = QR.MiniTeleportPanel
-        for _, key in ipairs({ "rows", "rowPool", "secureButtons" }) do set(panel, key, {}) end
-        for _, key in ipairs({ "frame", "separator" }) do set(panel, key, nil) end
+        local panel = QR.TeleportPanel
+        set(panel, "atlasView", "table")
+        set(panel, "groupByDestination", false)
+        set(panel, "availabilityFilter", "all")
         panel:CreateFrame()
+        panel:Show()
         panel:RefreshList()
-        t:assertEqual(0, #panel.secureButtons, "No unusable toy gets an activation overlay in the mini panel")
-        t:assertEqual(QR.L["MINI_PANEL_NO_TELEPORTS"], panel.rows[1].nameLabel:GetText(),
-            "The mini panel excludes both the racial restriction and client-rejected toy")
-        panel.frame:Hide()
+        local found = {}
+        for _, entry in ipairs(panel.sortedTeleports or {}) do
+            found[entry.id] = entry
+        end
+        t:assertNotNil(found[211788], "Collected racial toy entry exists in catalog")
+        if found[211788] then
+            t:assertEqual("STATUS_NA", found[211788].status.key,
+                "Human player marks Horde/Worgen-only toy N/A")
+        end
+        t:assertNotNil(found[140192], "Rejected toy still appears in catalog with unavailable status")
+        if found[140192] then
+            t:assertEqual("STATUS_UNAVAILABLE", found[140192].status.key,
+                "Client-rejected toy is marked unavailable instead of ready")
+        end
+        set(panel, "availabilityFilter", "usable")
+        panel:RefreshList()
+        local usable = {}
+        for _, entry in ipairs(panel.sortedTeleports or {}) do usable[entry.id] = entry end
+        t:assertNil(usable[211788], "Human usable filter excludes restricted racial toy")
+        t:assertNil(usable[140192], "Human usable filter excludes client-rejected toy")
+        panel:Hide()
     end)
 end)
 

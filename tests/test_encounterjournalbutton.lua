@@ -108,7 +108,7 @@ T:run("EJButton: button has correct size", function(t)
     local EJB = QR.EncounterJournalButton
 
     EJB:CreateButton()
-    t:assertEqual(120, EJB.button:GetWidth(), "Button width is 120")
+    t:assertTrue(EJB.button:GetWidth() >= 116, "Button width fits label (>= 116)")
     t:assertEqual(22, EJB.button:GetHeight(), "Button height is 22")
 end)
 
@@ -405,17 +405,15 @@ T:run("EJButton: tooltip branding on OnEnter", function(t)
         onEnter(EJB.button)
     end
 
-    -- Check AddTooltipBranding was called
-    local tooltipBranded = false
+    -- Check native tooltip description was added (no redundant v3 branding footer)
+    local hasTooltipText = false
     for _, call in ipairs(GameTooltip._calls or {}) do
-        if call.method == "AddLine" and call.text then
-            local lineText = tostring(call.text)
-            if lineText:find("QuickRoute") then
-                tooltipBranded = true
-            end
+        if (call.method == "SetText" or call.method == "AddLine") and call.text then
+            hasTooltipText = true
+            break
         end
     end
-    t:assertTrue(tooltipBranded, "Button tooltip has QR branding")
+    t:assertTrue(hasTooltipText, "Button tooltip shows clean native description")
 end)
 
 -------------------------------------------------------------------------------

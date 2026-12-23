@@ -27,7 +27,7 @@ local CPB = QR.CurrencyPopupButton
 -- Height the popup grows by while the button is shown.
 CPB.EXTRA_HEIGHT = 28
 -- Height the popup grows by while the Delve note is shown.
-CPB.NOTE_HEIGHT = 44
+CPB.NOTE_HEIGHT = 52
 local BUTTON_WIDTH, BUTTON_HEIGHT = 150, 22
 
 -- Currencies whose only vendor appears inside a Delve, so there is no fixed
@@ -75,13 +75,32 @@ end
 function CPB:CreateButton(popup)
     if self.button then return self.button end
     local L = QR.L
-    local btn = QR.CreateModernButton(popup, BUTTON_WIDTH, BUTTON_HEIGHT)
+    local btn = CreateFrame("Button", "QRCurrencyPopupRouteButton", popup, "UIPanelButtonTemplate")
+    btn:SetSize(BUTTON_WIDTH, BUTTON_HEIGHT)
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btn:Hide()
-    btn:SetScript("OnClick", function()
+    btn:SetScript("OnClick", function(selfBtn, mouseButton)
         local currencyID = CPB.currencyID
         if CPB.kind == "delve" then
             return -- the bot's secure button above this one takes the click
-        elseif CPB.kind == "abundance" and QR.Abundance then
+        elseif mouseButton == "RightButton" and currencyID and QR.ServiceRouter and _G.MenuUtil and _G.MenuUtil.CreateContextMenu then
+            local locs = CPB.kind == "seller" and QR.ServiceRouter:GetCurrencySellers(currencyID)
+                or QR.ServiceRouter:GetCurrencyLocations(currencyID)
+            if type(locs) == "table" and #locs > 1 then
+                _G.MenuUtil.CreateContextMenu(selfBtn, function(_, rootDescription)
+                    rootDescription:CreateTitle(L["CURRENCY_PICK_VENDOR"] or "Choose Vendor")
+                    for _, loc in ipairs(locs) do
+                        rootDescription:CreateButton(loc.name or tostring(loc.mapID), function()
+                            if QR.POIRouting then
+                                QR.POIRouting:RouteToMapPosition(loc.mapID, loc.x or 0.5, loc.y or 0.5)
+                            end
+                        end)
+                    end
+                end)
+                return
+            end
+        end
+        if CPB.kind == "abundance" and QR.Abundance then
             QR.Abundance:Route()
         elseif currencyID and QR.ServiceRouter then
             QR.ServiceRouter:RouteToCurrency(currencyID, CPB.kind)
@@ -92,11 +111,16 @@ function CPB:CreateButton(popup)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(L[keys[1]], 1, 1, 1, 1, true)
         GameTooltip:AddLine(L[keys[2]], 0.7, 0.7, 0.7, true)
-        QR.AddTooltipBranding(GameTooltip)
+        if CPB.kind ~= "abundance" and CPB.currencyID and QR.ServiceRouter and QR.ServiceRouter.GetCurrencyLocations then
+            local locs = QR.ServiceRouter:GetCurrencyLocations(CPB.currencyID, CPB.kind)
+            if type(locs) == "table" and #locs > 1 then
+                local pickKey = CPB.kind == "seller" and "CURRENCY_RIGHT_PICK_SELLER_TT" or "CURRENCY_RIGHT_PICK_TT"
+                GameTooltip:AddLine(L[pickKey] or L["CURRENCY_RIGHT_PICK_TT"] or "Right-click to choose a specific vendor", 0.55, 0.80, 0.95, true)
+            end
+        end
         GameTooltip:Show()
     end)
     btn:SetScript("OnLeave", function() GameTooltip_Hide() end)
-    QR.AddMicroIcon(btn, 16)
     self.button = btn
     return btn
 end
@@ -119,7 +143,25 @@ function CPB:GetBotButton()
     if self.botButton then return self.botButton end
     local btn = CreateFrame("Button", "QuickRouteDelveBotButton", UIParent, "SecureActionButtonTemplate")
     btn:SetSize(BUTTON_WIDTH, BUTTON_HEIGHT)
+    if btn.SetUsingParentLevel then btn:SetUsingParentLevel(false) end
     btn:RegisterForClicks("AnyUp", "AnyDown")
+    local useDown = false
+    if _G.C_CVar and _G.C_CVar.GetCVarBool then
+        local ok, v = pcall(_G.C_CVar.GetCVarBool, "ActionButtonUseKeyDown")
+        if ok and QR.IsPublicBoolean(v) then useDown = v end
+    elseif _G.GetCVarBool then
+        local ok, v = pcall(_G.GetCVarBool, "ActionButtonUseKeyDown")
+        if ok and QR.IsPublicBoolean(v) then useDown = v end
+    end
+    btn:SetAttribute("useOnKeyDown", useDown)
+    if btn.SetHighlightTexture then
+        btn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+    end
+    local okCD, cd = pcall(CreateFrame, "Cooldown", nil, btn, "CooldownFrameTemplate")
+    if okCD and cd then
+        cd:SetAllPoints()
+        btn.cooldown = cd
+    end
     btn:Hide()
     -- In a fight nothing can move or hide it, and the popup under it can
     -- close or switch currency. Blizzard's secure driver hides it there, as
@@ -131,7 +173,6 @@ function CPB:GetBotButton()
         GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
         GameTooltip:SetText(BotLabel(CPB.DELVE_BOT_SPELL), 1, 1, 1, 1, true)
         GameTooltip:AddLine(QR.L["CURRENCY_POPUP_DELVEBOT_TT"], 0.7, 0.7, 0.7, true)
-        QR.AddTooltipBranding(GameTooltip)
         GameTooltip:Show()
     end)
     btn:SetScript("OnLeave", function() GameTooltip_Hide() end)
@@ -149,9 +190,21 @@ end
 
 --- Runs after TokenFrame:UpdatePopup(entry), which has just sized the popup
 -- for the currency of that row.
+function CPB:UpdateButton()
+    if QR.db and QR.db.showCurrencyButton == false then
+        if self.button then self.button:Hide() end
+        if self.note then self.note:Hide() end
+        if not InCombatLockdown() then self:DetachBot() end
+    end
+end
+
 function CPB:Update(entry)
     local popup = _G.TokenFramePopup
     if not popup then return end
+    if QR.db and QR.db.showCurrencyButton == false then
+        self:UpdateButton()
+        return
+    end
     local data = type(entry) == "table" and entry.elementData or nil
     local currencyID = type(data) == "table" and data.currencyID or nil
     if issecretvalue and issecretvalue(currencyID) then currencyID = nil end
@@ -204,7 +257,14 @@ function CPB:Update(entry)
         btn:SetPoint("BOTTOMLEFT", popup, "BOTTOMLEFT", 23, 20)
     end
     -- UpdatePopup sets the height afresh on every call, so this never adds up.
-    popup:SetHeight(popup:GetHeight() + self.EXTRA_HEIGHT)
+    if btn.GetFontString and btn:GetFontString() and btn:GetFontString().GetStringWidth then
+        local w = math.max(BUTTON_WIDTH, (btn:GetFontString():GetStringWidth() or 0) + 24)
+        btn:SetWidth(w)
+    end
+    local h = popup:GetHeight()
+    if QR.IsPublicNumber(h) then
+        popup:SetHeight(h + self.EXTRA_HEIGHT)
+    end
     btn:Show()
 end
 
@@ -224,10 +284,18 @@ function CPB:ShowDelve(popup)
     if bot then
         local btn = self:CreateButton(popup)
         btn:SetText(BotLabel(spellID))
+        if btn.GetFontString and btn:GetFontString() and btn:GetFontString().GetStringWidth then
+            local w = math.max(BUTTON_WIDTH, (btn:GetFontString():GetStringWidth() or 0) + 24)
+            btn:SetWidth(w)
+            self.botButton:SetSize(w, BUTTON_HEIGHT)
+        end
         btn:ClearAllPoints()
         btn:SetPoint("BOTTOMLEFT", below, belowPoint, x, y)
         btn:Show()
         QR.SecureButtons:AttachOverlay(self.botButton, btn, nil, 0, true)
+        if QR.SecureButtons.UpdateCooldown then
+            QR.SecureButtons:UpdateCooldown(self.botButton, spellID, "spell")
+        end
         note:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", 0, 4)
         grow = grow + self.EXTRA_HEIGHT
     else
@@ -236,19 +304,29 @@ function CPB:ShowDelve(popup)
     end
     note:Show()
     -- UpdatePopup sets the height afresh on every call, so this never adds up.
-    popup:SetHeight(popup:GetHeight() + grow)
+    local h = popup:GetHeight()
+    if QR.IsPublicNumber(h) then
+        popup:SetHeight(h + grow)
+    end
 end
 
 function CPB:Hook()
     if self.hooked then return true end
     local tokenFrame = _G.TokenFrame
-    if not (tokenFrame and _G.TokenFramePopup and type(tokenFrame.UpdatePopup) == "function") then
+    local popup = _G.TokenFramePopup
+    if not (tokenFrame and popup and type(tokenFrame.UpdatePopup) == "function") then
         return false
     end
     hooksecurefunc(tokenFrame, "UpdatePopup", function(_, entry)
         local ok, err = pcall(CPB.Update, CPB, entry)
         if not ok then QR:Debug("CurrencyPopupButton: " .. tostring(err)) end
     end)
+    if popup.HookScript then
+        pcall(popup.HookScript, popup, "OnHide", function()
+            if not InCombatLockdown() then CPB:DetachBot() end
+            if GameTooltip_Hide then GameTooltip_Hide() end
+        end)
+    end
     self.hooked = true
     return true
 end

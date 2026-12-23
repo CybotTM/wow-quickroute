@@ -24,6 +24,16 @@ local function IsMapID(value)
         and value > 0 and value < math_huge and value % 1 == 0
 end
 
+local DUNGEON_TAGS = {}
+if Enum and Enum.QuestTag then
+    for _, key in ipairs({ "Dungeon", "Raid", "Raid10", "Raid25", "Delve" }) do
+        local tag = Enum.QuestTag[key]
+        if tag ~= nil then
+            DUNGEON_TAGS[tag] = true
+        end
+    end
+end
+
 -- Only observable matching coordinates identify a native pin as QR's output.
 -- Reuse this rule for cleanup and for excluding that output from route inputs.
 local function IsOwnedNativeWaypoint(owner, point)
@@ -698,15 +708,8 @@ function WaypointIntegration:_ResolveQuestWaypoint(questID, ignoreNegativeCache,
         -- Check if quest is dungeon/raid type via Enum.QuestTag constants
         local isDungeonQuest = false
         if C_QuestLog.GetQuestTagInfo then
-            local tagInfo = C_QuestLog.GetQuestTagInfo(questID)
-            if tagInfo and tagInfo.tagID then
-                local DUNGEON_TAGS = {
-                    [Enum.QuestTag.Dungeon] = true,
-                    [Enum.QuestTag.Raid] = true,
-                    [Enum.QuestTag.Raid10] = true,
-                    [Enum.QuestTag.Raid25] = true,
-                    [Enum.QuestTag.Delve] = true,
-                }
+            local okTag, tagInfo = pcall(C_QuestLog.GetQuestTagInfo, questID)
+            if okTag and tagInfo and tagInfo.tagID and not (issecretvalue and issecretvalue(tagInfo.tagID)) then
                 isDungeonQuest = DUNGEON_TAGS[tagInfo.tagID] or false
             end
         end
@@ -940,9 +943,11 @@ function WaypointIntegration:GetSuperTrackedWaypoint()
 end
 
 --- Get waypoints for all watched (tracked) quests except the super-tracked one
+-- @param scanBatch table|nil Map answers shared across quests in this batch
 -- @return table Array of {questID, title, mapID, x, y, zoneName}
-function WaypointIntegration:GetWatchedQuestWaypoints()
+function WaypointIntegration:GetWatchedQuestWaypoints(scanBatch)
     local results = {}
+    scanBatch = scanBatch or {}
 
     if not (C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetQuestIDForQuestWatchIndex) then
         QR:Debug("GetWatchedQuestWaypoints: C_QuestLog watch APIs not available")
@@ -966,7 +971,7 @@ function WaypointIntegration:GetWatchedQuestWaypoints()
         if questID and questID ~= 0 and questID ~= superTrackedID and not seen[questID] then
             seen[questID] = true
             -- pcall per-quest so one erroring quest doesn't kill all others
-            local ok, wp = pcall(self.GetQuestWaypoint, self, questID, true)
+            local ok, wp = pcall(self.GetQuestWaypoint, self, questID, true, scanBatch)
             if not ok then
                 errors = errors + 1
                 QR:Debug(string_format("GetWatchedQuestWaypoints: quest %d errored: %s", questID, tostring(wp)))
@@ -1009,7 +1014,8 @@ end
 -- exposed for the viewed/player map. No worldwide quest/NPC catalogue exists in
 -- these APIs; unavailable coordinates are deliberately omitted.
 function WaypointIntegration:GetSearchQuestWaypoints()
-    local results = self:GetWatchedQuestWaypoints()
+    local scanBatch = {}
+    local results = self:GetWatchedQuestWaypoints(scanBatch)
     local seen = {}
     for _, quest in ipairs(results) do seen[quest.questID] = true end
     local superID = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
@@ -1032,7 +1038,7 @@ function WaypointIntegration:GetSearchQuestWaypoints()
         for index = 1, count do
             local ok, info = pcall(C_QuestLog.GetInfo, index)
             if ok and info and not info.isHeader and IsMapID(info.questID) and not seen[info.questID] then
-                local resolved, wp = pcall(self.GetQuestWaypoint, self, info.questID)
+                local resolved, wp = pcall(self.GetQuestWaypoint, self, info.questID, false, scanBatch)
                 if resolved then pcall(Add, info.questID, wp) end
             end
         end
@@ -1068,25 +1074,110 @@ function WaypointIntegration:GetSearchQuestWaypoints()
     return results
 end
 
---- Get the user's map pin (manual waypoint)
--- Uses C_Map.HasUserWaypoint and C_Map.GetUserWaypoint
+--- Find super-tracked map pin (TaxiNode, AreaPOI, DigSite, etc.) when no
+-- user waypoint is set.
+local function GetSuperTrackedMapPinWaypoint(self)
+    if not (C_SuperTrack and C_SuperTrack.GetSuperTrackedMapPin) then return nil end
+    local ok, _, pinID = pcall(C_SuperTrack.GetSuperTrackedMapPin)
+    if not ok or not pinID or (issecretvalue and issecretvalue(pinID)) or pinID == 0 then
+        return nil
+    end
+
+    local candidates = {}
+    local playerMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if IsMapID(playerMap) then table_insert(candidates, playerMap) end
+    local viewedMap = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+    if IsMapID(viewedMap) and viewedMap ~= playerMap then table_insert(candidates, viewedMap) end
+
+    for _, candidateMapID in ipairs(candidates) do
+        local x, y, desc
+        if C_SuperTrack.GetNextWaypointForMap then
+            local wOk, wx, wy, wDesc = pcall(C_SuperTrack.GetNextWaypointForMap, candidateMapID)
+            if wOk and IsCoordinate(wx) and IsCoordinate(wy) then
+                x, y, desc = wx, wy, wDesc
+            end
+        end
+        local title
+        if C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIInfo then
+            local pOk, info = pcall(C_AreaPoiInfo.GetAreaPOIInfo, candidateMapID, pinID)
+            if pOk and type(info) == "table" then
+                if not (issecretvalue and issecretvalue(info.name)) and type(info.name) == "string" then
+                    title = info.name
+                end
+                if (not x or not y) and info.position then
+                    local px, py = info.position.x, info.position.y
+                    if info.position.GetXY then px, py = info.position:GetXY() end
+                    if IsCoordinate(px) and IsCoordinate(py) then
+                        x, y = px, py
+                    end
+                end
+            end
+        end
+        if IsCoordinate(x) and IsCoordinate(y) then
+            local resolvedMapID = candidateMapID
+            if QR.PathCalculator and QR.PathCalculator.ResolveMapPosition then
+                resolvedMapID, x, y = QR.PathCalculator:ResolveMapPosition(resolvedMapID, x, y)
+            end
+            if IsMapID(resolvedMapID) and IsCoordinate(x) and IsCoordinate(y) then
+                if not title then
+                    title = type(desc) == "string" and not (issecretvalue and issecretvalue(desc)) and desc ~= "" and desc or nil
+                end
+                if not title and C_Map and C_Map.GetMapInfo then
+                    local mapInfo = C_Map.GetMapInfo(resolvedMapID)
+                    title = mapInfo and mapInfo.name or QR.L["SOURCE_MAP_PIN"]
+                end
+                return { mapID = resolvedMapID, x = x, y = y, title = title or QR.L["SOURCE_MAP_PIN"] }
+            end
+        end
+    end
+    return nil
+end
+
+--- Restore a previously snapshotted user map pin if one was saved before QR
+-- placed a native step waypoint.
+function WaypointIntegration:RestoreSavedUserMapPin()
+    local saved = self._savedUserMapPin
+    if not saved then return false end
+    self._savedUserMapPin = nil
+    if not (C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates) then
+        return false
+    end
+    local wasSetting = self._settingWaypoint
+    self._settingWaypoint = true
+    local ok = pcall(function()
+        local uiMapPoint = UiMapPoint.CreateFromCoordinates(saved.uiMapID, saved.x, saved.y)
+        C_Map.SetUserWaypoint(uiMapPoint)
+        if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+            C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+        end
+    end)
+    self._settingWaypoint = wasSetting
+    return ok
+end
+
+--- Get the user's map pin (manual waypoint or super-tracked map pin)
+-- Uses C_Map.HasUserWaypoint and C_Map.GetUserWaypoint, falling back to
+-- C_SuperTrack.GetSuperTrackedMapPin for non-user map pins.
 -- @return table|nil {mapID, x, y, title} or nil if no map pin
 function WaypointIntegration:GetMapPing()
     -- Check API availability and if user has set a waypoint on the map
     if not (C_Map and C_Map.HasUserWaypoint and C_Map.GetUserWaypoint) then
-        return nil
+        return GetSuperTrackedMapPinWaypoint(self)
     end
-    if not C_Map.HasUserWaypoint() then
-        return nil
+    local okHas, hasWp = pcall(C_Map.HasUserWaypoint)
+    if not okHas or not QR.IsPublicBoolean(hasWp) or not hasWp then
+        return GetSuperTrackedMapPinWaypoint(self)
     end
 
-    local point = C_Map.GetUserWaypoint()
-    if not point or (issecretvalue and issecretvalue(point)) then
-        return nil
+    local okPoint, point = pcall(C_Map.GetUserWaypoint)
+    if not okPoint or not point or (issecretvalue and issecretvalue(point)) then
+        return GetSuperTrackedMapPinWaypoint(self)
     end
     -- A QR navigation arrow marks an intermediate step, not a new user target.
     -- Keeping it out of the input list lets a newly tracked quest take effect.
-    if IsOwnedNativeWaypoint(self, point) then return nil end
+    if IsOwnedNativeWaypoint(self, point) then
+        return GetSuperTrackedMapPinWaypoint(self)
+    end
 
     -- point is a UiMapPoint with mapID and position
     local mapID = point.uiMapID
@@ -1104,15 +1195,18 @@ function WaypointIntegration:GetMapPing()
         end
     end
 
-    if not position then
-        return nil
-    end
-
-    if not position.x or not position.y then
+    if not position or (issecretvalue and issecretvalue(position)) then
         return nil
     end
 
     local x, y = position.x, position.y
+    if position.GetXY then
+        local okXY, px, py = pcall(position.GetXY, position)
+        if okXY then x, y = px, py end
+    end
+    if not IsCoordinate(x) or not IsCoordinate(y) then
+        return nil
+    end
     if QR.PathCalculator and QR.PathCalculator.ResolveMapPosition then
         mapID, x, y = QR.PathCalculator:ResolveMapPosition(mapID, x, y)
     end
@@ -1152,8 +1246,7 @@ function WaypointIntegration:GetActiveWaypoint()
     -- When a quest is super-tracked, auto-promote quest above TomTom.
     -- TomTom's GetClosestWaypoint returns the geographically closest waypoint
     -- from ALL set waypoints, which is often unrelated to the current quest.
-    local hasSuperTrackedQuest = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID
-        and C_SuperTrack.GetSuperTrackedQuestID() ~= 0
+    local hasSuperTrackedQuest = self:GetSuperTrackedQuestIDSafe() ~= nil
     local order
     if priority == "quest" then
         order = {"quest", "mappin", "tomtom"}
@@ -1398,10 +1491,12 @@ function WaypointIntegration:_ProcessWaypointChange()
     if waypoint then otherZone, playerZone, destZone = self:IsInOtherZone(waypoint) end
     local zones = { playerZone = playerZone, destZone = destZone }
     if QR.UI then
+        local isRouteVisible = (QR.UI.IsRouteVisible and QR.UI:IsRouteVisible())
+            or (QR.MainFrame and QR.MainFrame.isShowing and QR.MainFrame.activeTab == "route")
         if QR.db and QR.db.autoDestination and otherZone then
             self:TraceTrigger(trigger, "auto-show", zones, waypoint, source)
             QR.UI:Show("waypoint-auto:" .. trigger)
-        elseif QR.MainFrame and QR.MainFrame.isShowing and QR.MainFrame.activeTab == "route" then
+        elseif isRouteVisible then
             self:TraceTrigger(trigger, "refresh", nil, waypoint, source)
             QR.UI:RefreshRoute()
         elseif not (QR.db and QR.db.autoDestination) then
@@ -1548,7 +1643,9 @@ function WaypointIntegration:OnWaypointCleared(trigger)
     self._waypointChangePending = false
 
     -- Update UI if showing
-    if QR.UI and QR.UI.frame and QR.UI.frame:IsShown() then
+    local isVisible = QR.UI and ((QR.UI.IsRouteVisible and QR.UI:IsRouteVisible())
+        or (QR.UI.frame and QR.UI.frame:IsShown()))
+    if isVisible then
         QR.UI:RefreshRoute()
     end
 end
@@ -1580,6 +1677,7 @@ function WaypointIntegration:RegisterHooks()
     eventFrame:RegisterEvent("SUPER_TRACKING_CHANGED")
     eventFrame:RegisterEvent("QUEST_LOG_UPDATE")
     eventFrame:RegisterEvent("QUEST_POI_UPDATE")
+    eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
     eventFrame:SetScript("OnEvent", function(self, event, ...)
         local ok, err = pcall(function()
@@ -1589,6 +1687,8 @@ function WaypointIntegration:RegisterHooks()
                     WaypointIntegration:TraceTrigger(event, "skipped: settingWaypoint")
                     return
                 end
+                -- Player intentionally updated/cleared their own map pin
+                WaypointIntegration._savedUserMapPin = nil
                 -- User manually placed/removed a map pin: unlock any locked destination
                 if QR.db then QR.db.destinationLocked = false end
                 -- Map pin added/removed
@@ -1601,11 +1701,25 @@ function WaypointIntegration:RegisterHooks()
                 -- Objective/turn-in coordinates change without changing questID.
                 WaypointIntegration:ClearQuestCoordCache()
                 if event == "QUEST_POI_UPDATE" then WaypointIntegration:OnQuestPOIUpdate() end
+            elseif event == "ZONE_CHANGED_NEW_AREA" then
+                local saved = WaypointIntegration._savedUserMapPin
+                if saved and C_Map and C_Map.GetBestMapForUnit then
+                    local curOk, currentMap = pcall(C_Map.GetBestMapForUnit, "player")
+                    if curOk and not (issecretvalue and issecretvalue(currentMap)) and currentMap == saved.uiMapID then
+                        WaypointIntegration:ClearTomTomWaypoints()
+                    end
+                end
             elseif event == "SUPER_TRACKING_CHANGED" then
                 -- Native QR guidance updates super-tracking as well as the map
                 -- pin. Those internal events must not unlock the final target.
                 if WaypointIntegration._settingWaypoint then
                     WaypointIntegration:TraceTrigger(event, "skipped: settingWaypoint")
+                    return
+                end
+                -- Do not clobber a locked Multi-Stop trip on automatic super-tracking changes
+                local j = QR.Journey and QR.Journey:Get()
+                if j and j.locked and j.source == QR.Journey.SOURCE.MULTI_ROUTE then
+                    WaypointIntegration:TraceTrigger(event, "skipped: multi_route locked")
                     return
                 end
                 -- Don't wipe questCoordCache here — per-questID entries are already
@@ -1703,6 +1817,7 @@ function WaypointIntegration:ClearTomTomWaypoints()
     self._lastWpTitle = nil
     self._lastWpTime = nil
     self._settingWaypoint = wasSettingWaypoint
+    self:RestoreSavedUserMapPin()
 end
 
 --- Set a TomTom waypoint or native map pin
@@ -1759,13 +1874,26 @@ function WaypointIntegration:SetTomTomWaypoint(mapID, x, y, title)
         if uid ~= nil then
             table_insert(self._tomtomUIDs, uid)
         end
-        QR:Log("INFO", "TomTom waypoint set: " .. safeTitle .. string_format(" at map %d (%.2f, %.2f)", mapID, x, y))
         QR:Print(string_format(QR.L["WAYPOINT_SET"], safeTitle))
+        QR:Log("INFO", "TomTom waypoint set: " .. safeTitle .. string_format(" at map %d (%.2f, %.2f)", mapID, x, y))
         return uid
     end
 
     -- Fallback to native waypoint using C_Map API
     if C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
+        -- Snapshot any non-QR user map pin before overwriting it with an intermediate step
+        if not self._savedUserMapPin and C_Map.HasUserWaypoint and C_Map.GetUserWaypoint and C_Map.HasUserWaypoint() then
+            local pOk, existing = pcall(C_Map.GetUserWaypoint)
+            if pOk and existing and not (issecretvalue and issecretvalue(existing))
+                and not IsOwnedNativeWaypoint(self, existing) then
+                local pos = existing.position
+                local px, py = pos and pos.x, pos and pos.y
+                if pos and pos.GetXY then px, py = pos:GetXY() end
+                if IsMapID(existing.uiMapID) and IsCoordinate(px) and IsCoordinate(py) then
+                    self._savedUserMapPin = { uiMapID = existing.uiMapID, x = px, y = py }
+                end
+            end
+        end
         self._settingWaypoint = true
         local success, err = pcall(function()
             local uiMapPoint = UiMapPoint.CreateFromCoordinates(mapID, x, y)
@@ -1781,7 +1909,9 @@ function WaypointIntegration:SetTomTomWaypoint(mapID, x, y, title)
         end)
         self._settingWaypoint = false
         if success then
-            QR:Print(string_format(QR.L["WAYPOINT_SET"], title or QR.L["UNKNOWN"]))
+            local safeTitle = QR.EscapeUI and QR.EscapeUI(title or QR.L["UNKNOWN"]) or (title or QR.L["UNKNOWN"])
+            QR:Print(string_format(QR.L["WAYPOINT_SET"], safeTitle))
+            QR:Log("INFO", string_format("Native waypoint set: %s at map %d (%.2f, %.2f)", safeTitle, mapID, x, y))
             return nil
         else
             QR:Warn("Native waypoint API failed: " .. tostring(err))

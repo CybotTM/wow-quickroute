@@ -473,13 +473,14 @@ function ZoneSurvey:Render()
         "| map | name | type | parent | x | y | continent | adj | nodes | flight | visits |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     }
+    local store = GetStore()
     local ids = {}
-    for mapID in pairs((QR.db and QR.db.zoneSurvey) or {}) do
+    for mapID in pairs(store) do
         ids[#ids + 1] = mapID
     end
     table_sort(ids)
     for _, mapID in ipairs(ids) do
-        local r = QR.db.zoneSurvey[mapID]
+        local r = store[mapID]
         lines[#lines + 1] = string_format(
             "| %d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d |",
             mapID, tostring(r.name or "?"), tostring(r.mapType or "?"),
@@ -676,26 +677,35 @@ function ZoneSurvey:Initialize()
     local frame = CreateFrame("Frame")
     frame.sampleElapsed = 0
     frame.captureGeneration = 0
-    frame:SetScript("OnUpdate", function(self, elapsed)
+    local function SurveyOnUpdate(self, elapsed)
         if not (QR.db and QR.db.zoneSurveyEnabled) or InCombatLockdown() then
             if lastMapID or lastPosition or loadedSince then ZoneSurvey:ForgetArrivalState() end
+            self:SetScript("OnUpdate", nil)
             return
         end
         self.sampleElapsed = self.sampleElapsed + elapsed
         if self.sampleElapsed < SAMPLE_INTERVAL then return end
         self.sampleElapsed = 0
         ZoneSurvey:SamplePosition()
-    end)
+    end
+    self._onUpdateFn = SurveyOnUpdate
+    if QR.db and QR.db.zoneSurveyEnabled then
+        frame:SetScript("OnUpdate", SurveyOnUpdate)
+    end
     frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-    frame:RegisterEvent("LOADING_SCREEN_ENABLED")
+    pcall(frame.RegisterEvent, frame, "LOADING_SCREEN_ENABLED")
     frame:RegisterEvent("PLAYER_REGEN_DISABLED")
     frame:SetScript("OnEvent", function(_, event)
         if not (QR.db and QR.db.zoneSurveyEnabled) or InCombatLockdown()
             or event == "PLAYER_REGEN_DISABLED" then
             ZoneSurvey:ForgetArrivalState()
+            if not (QR.db and QR.db.zoneSurveyEnabled) then
+                frame:SetScript("OnUpdate", nil)
+            end
             return
         end
+        frame:SetScript("OnUpdate", SurveyOnUpdate)
         if event == "LOADING_SCREEN_ENABLED" then
             ZoneSurvey:BeginLoadingScreen()
             return

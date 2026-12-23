@@ -52,7 +52,8 @@ T:run("SettingsPanel: controls populated after Register", function(t)
     t:assertNotNil(QR.SettingsPanel.controls.maxCooldownHours, "maxCooldownHours control")
     t:assertNotNil(QR.SettingsPanel.controls.loadingScreenTime, "loadingScreenTime control")
     t:assertNotNil(QR.SettingsPanel.controls.windowScale, "windowScale control")
-    t:assertNotNil(QR.SettingsPanel.controls.useIconButtons, "useIconButtons control")
+    t:assertNotNil(QR.SettingsPanel.controls.routeViewMode, "routeViewMode control")
+    t:assertNil(QR.SettingsPanel.controls.useIconButtons, "useIconButtons removed in v4")
 end)
 
 T:run("SettingsPanel: controls have dbKey", function(t)
@@ -63,7 +64,7 @@ T:run("SettingsPanel: controls have dbKey", function(t)
     t:assertEqual(QR.SettingsPanel.controls.considerCooldowns.dbKey, "considerCooldowns")
     t:assertEqual(QR.SettingsPanel.controls.waypointPriority.dbKey, "waypointPriority")
     t:assertEqual(QR.SettingsPanel.controls.maxCooldownHours.dbKey, "maxCooldownHours")
-    t:assertEqual(QR.SettingsPanel.controls.useIconButtons.dbKey, "useIconButtons")
+    t:assertEqual(QR.SettingsPanel.controls.routeViewMode.dbKey, "routeViewMode")
 end)
 
 T:run("SettingsPanel: controls have setting with proxy getter/setter", function(t)
@@ -148,11 +149,14 @@ T:run("SettingsPanel: the General section header reaches the layout", function(t
 
     local found
     for _, init in ipairs(layout._initializers or {}) do
-        if init._type == "sectionHeader" then found = init end
+        if init._type == "sectionHeader" then
+            found = init
+            break
+        end
     end
     t:assertNotNil(found, "a section header was added to the layout")
     if not found then return end
-    t:assertEqual(QR.L["SETTINGS_GENERAL"], found._name,
+    t:assertEqual(QR.L["SETTINGS_SEC_GENERAL"] or "General & HUD", found._name,
         "and it carries the localised name")
 end)
 

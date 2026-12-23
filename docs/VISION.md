@@ -21,7 +21,7 @@
 - [x] **Map pins** — User-placed waypoints on the world map
 - [x] **Quest targets** — Super-tracked quest objectives
 - [x] **TomTom waypoints** — Integration with TomTom addon
-- [x] **World map click** — Ctrl+Right-click on any map location (POI Routing)
+- [x] **World map click** — Configurable modifier+Right-click on any map location (POI Routing, opt-in `mapClickModifier`, default `off`)
 - [x] **Slash command coordinates** — `/qrpath <mapID> <x> <y>`
 
 ### Planned / Missing
@@ -34,7 +34,7 @@
 - [ ] **NPCs & Vendors** — Route to specific NPCs (repair, transmog, quartermasters, trainers)
 - [ ] **World Events** — Darkmoon Faire, holiday events, world boss locations
 - [ ] **Flight Masters** — Nearest flight master for manual flight path usage
-- [ ] **Group members** — Route to where your party/raid member is
+- [x] **Group members** — Right-click party/raid unit menus route to non-secret member coordinates (`ContextMenus.lua`)
 - [ ] **Death run-back** — Optimal route from graveyard to corpse
 - [ ] **Favorite locations** — User-saved destinations for quick access
 

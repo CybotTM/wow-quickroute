@@ -8,7 +8,9 @@ local string_lower = string.lower
 local string_find = string.find
 local table_insert, table_sort = table.insert, table.sort
 local table_remove = table.remove
+local math_max, math_floor, math_ceil = math.max, math.floor, math.ceil
 local CreateFrame = CreateFrame
+local BackdropTemplateMixin = _G.BackdropTemplateMixin
 local InCombatLockdown = InCombatLockdown
 local debugprofilestop = _G.debugprofilestop
 
@@ -16,6 +18,8 @@ QR.DestinationSearch = {
     frame = nil,
     searchBox = nil,
     isShowing = false,
+    activeTab = "all",
+    selectedIndex = nil,
     rows = {},
     rowPool = {},   -- every row ever created, for teardown
     freeRows = {},  -- stack of rows ready to hand out
@@ -26,11 +30,16 @@ local DS = QR.DestinationSearch
 local L
 
 -- Constants
-local DROPDOWN_WIDTH = 340
-local ROW_HEIGHT = 22
+local DROPDOWN_WIDTH = 420
+local POPOVER_MAX_HEIGHT = 436
+local ROW_HEIGHT = 24
 local HEADER_HEIGHT = 24
-local PADDING = 6
-local MAX_VISIBLE_ROWS = 16
+local PADDING = 10
+local HEADER_AREA_H = 54
+local QUICK_SERVICES_H = 50
+local FOOTER_H = 24
+local MAX_RECENT = 6
+local MAX_VISIBLE_ROWS = 14
 
 -- Hidden container for recycled frames
 local recycleContainer = CreateFrame("Frame")
@@ -306,8 +315,14 @@ function DS:CollectResults(query)
         },
     }
 
+    local tab = self.activeTab or "all"
+    local collectCities = not self._currencyOnly and (tab == "all" or tab == "cities")
+    local collectDungeons = not self._currencyOnly and (tab == "all" or tab == "dungeons")
+    local collectServices = not self._currencyOnly and (tab == "all" or tab == "services")
+    local collectWaypointsQuests = not self._currencyOnly and (tab == "all" or tab == "cities")
+
     -- 1. Active Waypoints
-    if QR.WaypointIntegration then
+    if collectWaypointsQuests and QR.WaypointIntegration then
         local ok, available = pcall(function()
             return QR.WaypointIntegration:GetAllAvailableWaypoints()
         end)
@@ -333,7 +348,7 @@ function DS:CollectResults(query)
 
     -- 1.5. Tracked Quests (watched but not super-tracked)
     -- Uses cached quest waypoints resolved once on dropdown open (see ResolveWatchedQuests)
-    if self._cachedWatchedQuests then
+    if collectWaypointsQuests and self._cachedWatchedQuests then
         for _, quest in ipairs(self._cachedWatchedQuests) do
             local title = quest.title or "?"
             local zoneName = quest.zoneName or ""
@@ -358,7 +373,7 @@ function DS:CollectResults(query)
     -- 2. Cities (filtered by player faction)
     local playerFaction = QR.PlayerInfo and QR.PlayerInfo:GetFaction() or "Alliance"
     local cities = QR.CAPITAL_CITIES
-    if cities then
+    if collectCities and cities then
         local cityList = {}
         for englishName, data in pairs(cities) do
             if data.faction == "both" or data.faction == playerFaction then
@@ -424,7 +439,7 @@ function DS:CollectResults(query)
 
     -- 3. Dungeons & Raids (from DungeonData, grouped by tier)
     local DD = QR.DungeonData
-    if DD then
+    if collectDungeons and DD then
         local listed = {}
         for tier = DD.numTiers, 1, -1 do
             local tierName = DD:GetTierName(tier) or string_format("Tier %d", tier)
@@ -482,7 +497,7 @@ function DS:CollectResults(query)
 
     -- 4. Services (AH, Bank, Void Storage, Crafting Table)
     local SR = QR.ServiceRouter
-    if SR then
+    if collectServices and SR then
         local serviceTypes = SR:GetServiceTypes()
         for _, serviceType in ipairs(serviceTypes) do
             local serviceName = SR:GetServiceName(serviceType)
@@ -526,7 +541,7 @@ function DS:CollectResults(query)
         end
     end
 
-    if SR and SR.GetKnownCurrencies then
+    if (self._currencyOnly or tab == "all" or tab == "services") and SR and SR.GetKnownCurrencies then
         for _, currency in ipairs(SR:GetKnownCurrencies(isSearching or self._currencyOnly)) do
             if not isSearching or string_find(string_lower(currency.name), queryLower, 1, true)
                 or tostring(currency.currencyID) == queryLower then
@@ -554,7 +569,7 @@ function DS:CollectResults(query)
         end
     end
 
-    if QR.Catalog and not self._currencyOnly then
+    if QR.Catalog and not self._currencyOnly and (tab == "all" or tab == "cities") then
         local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
         if not mapID and C_Map and C_Map.GetBestMapForUnit then mapID = C_Map.GetBestMapForUnit("player") end
         local entries, more = QR.Catalog:Search(query, mapID, 40)
@@ -599,58 +614,367 @@ function DS:HideDropdown()
     self:CancelATTSearch()
     if self._searchTimer then self._searchTimer:Cancel(); self._searchTimer = nil end
     if self.frame then
+        if self.frame.hoverHighlight then self.frame.hoverHighlight:Hide() end
         self.frame:Hide()
     end
     self.isShowing = false
+    self.selectedIndex = nil
     self._cachedWatchedQuests = nil -- clear stale quest data
     self._currencyOnly = nil
     self._selectedCurrencyID = nil
 end
 
+local function RecordRecentDestination(entry)
+    if not (QR.db and entry and QR.IsPublicString(entry.name) and entry.name ~= "") then return end
+    local mapID = entry.mapID or entry.zoneMapID
+    if not QR.IsPublicPositiveInt(mapID) then return end
+    if type(QR.db.recentDestinations) ~= "table" then
+        QR.db.recentDestinations = {}
+    end
+    local list = QR.db.recentDestinations
+    for i = #list, 1, -1 do
+        local item = list[i]
+        if type(item) ~= "table" or (item.name == entry.name and item.mapID == mapID) then
+            table_remove(list, i)
+        end
+    end
+    table_insert(list, 1, {
+        name = entry.name,
+        mapID = mapID,
+        x = entry.x,
+        y = entry.y,
+        tag = QR.IsPublicString(entry.tag) and entry.tag or "",
+    })
+    while #list > MAX_RECENT do
+        table_remove(list)
+    end
+end
+
+local function MoveKeyboardSelection(delta)
+    if not DS.rows or #DS.rows == 0 then return end
+    local actionable = {}
+    for _, row in ipairs(DS.rows) do
+        if not row._isHeader and row._entryData and not row._entryData.informational then
+            table_insert(actionable, row)
+        end
+    end
+    if #actionable == 0 then return end
+    local current = DS.selectedIndex or 0
+    local nextIdx = current + delta
+    if nextIdx < 1 then nextIdx = #actionable end
+    if nextIdx > #actionable then nextIdx = 1 end
+    DS.selectedIndex = nextIdx
+    local target = actionable[nextIdx]
+    if DS.frame and DS.frame.hoverHighlight and target then
+        DS.frame.hoverHighlight:ClearAllPoints()
+        DS.frame.hoverHighlight:SetAllPoints(target)
+        DS.frame.hoverHighlight:Show()
+    end
+    local sf = DS.frame and DS.frame.scrollFrame
+    if target and sf and sf.GetVerticalScroll and sf.SetVerticalScroll and sf.GetHeight and target.GetTop then
+        local sfTop = sf:GetTop()
+        local sfBottom = sf:GetBottom()
+        local rowTop = target:GetTop()
+        local rowBottom = target:GetBottom()
+        if sfTop and sfBottom and rowTop and rowBottom then
+            local curScroll = sf:GetVerticalScroll() or 0
+            local maxScroll = (sf.GetVerticalScrollRange and sf:GetVerticalScrollRange()) or 99999
+            if rowTop > sfTop then
+                sf:SetVerticalScroll(math_max(0, curScroll - (rowTop - sfTop)))
+            elseif rowBottom < sfBottom then
+                local nextScroll = curScroll + (sfBottom - rowBottom)
+                if nextScroll > maxScroll then nextScroll = maxScroll end
+                sf:SetVerticalScroll(math_max(0, nextScroll))
+            end
+        end
+    end
+end
+
+local function ActivateKeyboardSelection()
+    if not DS.rows or #DS.rows == 0 then return end
+    local actionable = {}
+    for _, row in ipairs(DS.rows) do
+        if not row._isHeader and row._entryData and not row._entryData.informational then
+            table_insert(actionable, row)
+        end
+    end
+    local idx = DS.selectedIndex or 1
+    local target = actionable[idx]
+    if target and target.GetScript and target:GetScript("OnClick") then
+        target:GetScript("OnClick")(target)
+    end
+end
+
 -------------------------------------------------------------------------------
--- Frame Creation
+-- Frame Creation (Wayfinder Spotlight Popover)
 -------------------------------------------------------------------------------
 
---- Create the dropdown popup frame
--- @return Frame The dropdown frame
+local TABS = {
+    { key = "all",      labelKey = "WAYFINDER_TAB_ALL",      fallback = "All" },
+    { key = "cities",   labelKey = "WAYFINDER_TAB_CITIES",   fallback = "Cities & Zones" },
+    { key = "dungeons", labelKey = "WAYFINDER_TAB_DUNGEONS", fallback = "Dungeons & Raids" },
+    { key = "services", labelKey = "WAYFINDER_TAB_SERVICES", fallback = "Services" },
+}
+
+local QUICK_SERVICES = {
+    { serviceType = "AUCTION_HOUSE",  labelKey = "SERVICE_AUCTION_HOUSE",  fallback = "Auction House" },
+    { serviceType = "BANK",           labelKey = "SERVICE_BANK",           fallback = "Bank" },
+    { serviceType = "VOID_STORAGE",   labelKey = "SERVICE_VOID_STORAGE",   fallback = "Void Storage" },
+    { serviceType = "CRAFTING_TABLE", labelKey = "SERVICE_CRAFTING_TABLE", fallback = "Crafting Table" },
+}
+
+local function UpdateTabAppearance(frame)
+    if not frame or not frame.tabButtons then return end
+    for _, btn in ipairs(frame.tabButtons) do
+        local active = (DS.activeTab == btn._tabKey)
+        if btn.bg then
+            btn.bg:SetColorTexture(
+                active and 0.72 or 0.12,
+                active and 0.56 or 0.10,
+                active and 0.18 or 0.08,
+                active and 0.94 or 0.92
+            )
+        end
+        if btn.SetBackdropBorderColor then
+            if active then
+                btn:SetBackdropBorderColor(0.95, 0.80, 0.35, 1.0)
+            else
+                btn:SetBackdropBorderColor(0.42, 0.36, 0.24, 0.75)
+            end
+        end
+        if btn.label then
+            if active then
+                btn.label:SetTextColor(0.10, 0.08, 0.05, 1)
+            else
+                btn.label:SetTextColor(0.88, 0.85, 0.78, 1)
+            end
+        end
+    end
+end
+
+--- Create the Wayfinder Spotlight popover frame.
+-- @return Frame The popover frame
 function DS:CreateDropdown()
     if self.frame then return self.frame end
 
-    local frame = CreateFrame("Frame", "QRDestSearchDropdown", UIParent, "BackdropTemplate")
-    frame:SetSize(DROPDOWN_WIDTH, PADDING * 2)
-    frame:SetFrameStrata("DIALOG")
-    frame:SetClampedToScreen(true)
+    L = QR.L or {}
+    local frame
+    if QR.Chrome and QR.Chrome.CreateBezelPopover then
+        frame = QR.Chrome.CreateBezelPopover({
+            name = "QRDestSearchDropdown",
+            width = DROPDOWN_WIDTH,
+            height = POPOVER_MAX_HEIGHT,
+            frameStrata = "DIALOG",
+            movable = false,
+            unmanaged = false,
+        })
+    else
+        frame = CreateFrame("Frame", "QRDestSearchDropdown", UIParent, "BackdropTemplate")
+        frame:SetSize(DROPDOWN_WIDTH, POPOVER_MAX_HEIGHT)
+        frame:SetFrameStrata("DIALOG")
+        frame:SetClampedToScreen(true)
+        table_insert(UISpecialFrames, "QRDestSearchDropdown")
+    end
 
-    -- Opaque reading surface keeps the route controls behind the results hidden.
-    frame:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        tile = true, tileSize = 16, edgeSize = 16,
-        insets = { left = 4, right = 4, top = 4, bottom = 4 },
-    })
-    frame:SetBackdropColor(0.1, 0.1, 0.1, 1)
-    frame:SetBackdropBorderColor(0.4, 0.4, 0.4, 0.8)
+    -- Top SearchBox (always HookScript on SearchBoxTemplate to keep XML clear/placeholder)
+    local searchBox
+    if QR.Chrome and QR.Chrome.CreateSearchBox then
+        searchBox = QR.Chrome.CreateSearchBox(frame, DROPDOWN_WIDTH - PADDING * 2 - 4, 22,
+            L["DEST_SEARCH_PLACEHOLDER"] or "Search cities, dungeons, quests, or services...")
+    else
+        searchBox = CreateFrame("EditBox", "QRWayfinderSearchBox", frame, "InputBoxTemplate")
+        searchBox:SetSize(DROPDOWN_WIDTH - PADDING * 2 - 4, 22)
+        searchBox:SetAutoFocus(false)
+    end
+    searchBox:SetPoint("TOPLEFT", frame, "TOPLEFT", PADDING + 2, -PADDING)
+    searchBox:HookScript("OnTextChanged", function(box)
+        DS:OnSearchTextChanged(box:GetText() or "")
+    end)
+    searchBox:HookScript("OnEscapePressed", function(box)
+        box:ClearFocus()
+        DS:HideDropdown()
+    end)
+    searchBox:HookScript("OnEnterPressed", function(box)
+        box:ClearFocus()
+        ActivateKeyboardSelection()
+    end)
+    if searchBox.HookScript then
+        pcall(searchBox.HookScript, searchBox, "OnKeyDown", function(_, key)
+            if key == "DOWN" then
+                MoveKeyboardSelection(1)
+            elseif key == "UP" then
+                MoveKeyboardSelection(-1)
+            end
+        end)
+    end
+    frame.searchBox = searchBox
+    self.searchBox = searchBox
+
+    -- 4-Tab Bar directly below search box (proportional widths so longer locales never collide)
+    frame.tabButtons = {}
+    local tabGap = 4
+    local availTabW = DROPDOWN_WIDTH - PADDING * 2 - (#TABS - 1) * tabGap
+    local tabTmpl = BackdropTemplateMixin and "BackdropTemplate" or nil
+    local natWidths = {}
+    local sumNatW = 0
+    for i, tab in ipairs(TABS) do
+        local btn = CreateFrame("Button", nil, frame, tabTmpl)
+        if btn.SetBackdrop then
+            btn:SetBackdrop({
+                bgFile = "Interface\\Buttons\\WHITE8x8",
+                edgeFile = "Interface\\Buttons\\WHITE8x8",
+                edgeSize = 1,
+                insets = { left = 1, right = 1, top = 1, bottom = 1 },
+            })
+            btn:SetBackdropColor(0, 0, 0, 0)
+            btn:SetBackdropBorderColor(0.42, 0.36, 0.24, 0.75)
+        end
+        btn.bg = btn:CreateTexture(nil, "BACKGROUND")
+        btn.bg:SetPoint("TOPLEFT", 1, -1)
+        btn.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+        btn.label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        btn.label:SetPoint("CENTER")
+        btn.label:SetWordWrap(false)
+        local text = L[tab.labelKey] or tab.fallback
+        btn.label:SetText(text)
+        local _, charCount = tostring(text):gsub("[^\128-\191]", "")
+        local strW = (btn.label.GetStringWidth and btn.label:GetStringWidth()) or 0
+        local natW = math_max(40, math_ceil(math_max(strW, charCount * 6.5)) + 14)
+        natWidths[i] = natW
+        sumNatW = sumNatW + natW
+        btn._tabKey = tab.key
+        btn:SetScript("OnClick", function()
+            if QR.PlayUISound and SOUNDKIT then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+            DS.activeTab = tab.key
+            UpdateTabAppearance(frame)
+            DS:RefreshDropdown(DS._lastQuery or "")
+        end)
+        frame.tabButtons[i] = btn
+    end
+    local tabX = PADDING
+    local extraPerTab = (sumNatW <= availTabW) and ((availTabW - sumNatW) / #TABS) or 0
+    for i, btn in ipairs(frame.tabButtons) do
+        local w
+        if i == #frame.tabButtons then
+            w = (PADDING + availTabW) - tabX
+        elseif sumNatW <= availTabW then
+            w = math_floor(natWidths[i] + extraPerTab)
+        else
+            w = math_max(32, math_floor(natWidths[i] * availTabW / sumNatW))
+        end
+        btn:SetSize(w, 20)
+        btn.label:SetWidth(math_max(16, w - 6))
+        btn:SetPoint("TOPLEFT", frame, "TOPLEFT", tabX, -PADDING - 26)
+        tabX = tabX + w + tabGap
+    end
+    UpdateTabAppearance(frame)
+
+    -- 2x2 Quick Services Strip (shown when browsing empty query on All/Services tabs)
+    local quickPanel = CreateFrame("Frame", nil, frame)
+    quickPanel:SetHeight(QUICK_SERVICES_H)
+    quickPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", PADDING, -PADDING - HEADER_AREA_H)
+    quickPanel:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PADDING, -PADDING - HEADER_AREA_H)
+    local chipW = (DROPDOWN_WIDTH - PADDING * 2 - 6) / 2
+    for i, svc in ipairs(QUICK_SERVICES) do
+        local col = (i - 1) % 2
+        local rowIdx = (i <= 2) and 0 or 1
+        local chip = QR.CreateModernButton(quickPanel, chipW, 22)
+        chip:SetPoint("TOPLEFT", quickPanel, "TOPLEFT", col * (chipW + 6), -rowIdx * 24)
+        local svcName = (QR.ServiceRouter and QR.ServiceRouter:GetServiceName(svc.serviceType)) or L[svc.labelKey] or svc.fallback
+        chip:SetText(svcName)
+        chip:SetScript("OnClick", function()
+            if QR.PlayUISound and SOUNDKIT then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+            if QR.ServiceRouter then
+                QR.ServiceRouter:RouteToNearest(svc.serviceType)
+            end
+            DS:HideDropdown()
+        end)
+        chip:SetScript("OnEnter", function(owner)
+            if GameTooltip then
+                GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+                GameTooltip:SetText(svcName, 1, 0.82, 0)
+                GameTooltip:AddLine(L["DEST_SEARCH_ROUTE_TO_TT"] or "Click to route to nearest location", 0.85, 0.85, 0.85, true)
+                GameTooltip:Show()
+            end
+        end)
+        chip:SetScript("OnLeave", GameTooltip_Hide)
+    end
+    frame.quickPanel = quickPanel
+
+    -- Footer Bar (24px) with keyboard legend & Atlas jump button
+    local footer = CreateFrame("Frame", nil, frame)
+    footer:SetHeight(FOOTER_H)
+    footer:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", PADDING, 6)
+    footer:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PADDING, 6)
+    local footerLine = footer:CreateTexture(nil, "ARTWORK")
+    footerLine:SetHeight(1)
+    footerLine:SetPoint("TOPLEFT", footer, "TOPLEFT", 0, 0)
+    footerLine:SetPoint("TOPRIGHT", footer, "TOPRIGHT", 0, 0)
+    footerLine:SetColorTexture(0.6, 0.48, 0.22, 0.45)
+
+    local footerHint = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    footerHint:SetPoint("LEFT", footer, "LEFT", 2, -1)
+    footerHint:SetTextColor(0.65, 0.62, 0.56, 1)
+    footerHint:SetText(L["WAYFINDER_FOOTER_HINT"] or "Enter Route  ·  Esc Close")
+
+    local atlasText = L["OPEN_ATLAS"] or "Teleport Atlas >"
+    local _, atlasChars = tostring(atlasText):gsub("[^\128-\191]", "")
+    local atlasBtn = CreateFrame("Button", nil, footer)
+    local atlasLbl = atlasBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    atlasLbl:SetPoint("RIGHT", atlasBtn, "RIGHT", 0, 0)
+    atlasLbl:SetText(atlasText)
+    local atlasStrW = (atlasLbl.GetStringWidth and atlasLbl:GetStringWidth()) or 0
+    atlasBtn:SetSize(math_max(96, math_ceil(math_max(atlasStrW, atlasChars * 6.5)) + 12), 18)
+    atlasBtn:SetPoint("RIGHT", footer, "RIGHT", 0, -1)
+    local atlasHl = atlasBtn:CreateTexture(nil, "HIGHLIGHT")
+    atlasHl:SetAllPoints()
+    atlasHl:SetColorTexture(0.85, 0.70, 0.25, 0.16)
+    atlasBtn:SetScript("OnClick", function()
+        DS:HideDropdown()
+        if QR.TeleportPanel and QR.TeleportPanel.Show then
+            QR.TeleportPanel:Show("wayfinder-footer")
+        end
+    end)
+    atlasBtn:SetScript("OnEnter", function(owner)
+        if GameTooltip then
+            GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+            GameTooltip:SetText(L["TOOLTIP_TELEPORT_ATLAS"] or "Open Teleport Atlas", 1, 0.82, 0)
+            GameTooltip:Show()
+        end
+    end)
+    atlasBtn:SetScript("OnLeave", GameTooltip_Hide)
+    frame.footer = footer
 
     -- Scroll frame for rows
     local scrollFrame = CreateFrame("ScrollFrame", "QRDestSearchScrollFrame", frame, "UIPanelScrollFrameTemplate")
-    scrollFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", PADDING, -PADDING)
-    scrollFrame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PADDING - 10, PADDING)
-    QR.SkinScrollBar(scrollFrame)
+    scrollFrame:SetPoint("TOPLEFT", quickPanel, "BOTTOMLEFT", 0, -4)
+    scrollFrame:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", -14, 4)
+    if QR.Chrome and QR.Chrome.SkinScrollFrame then
+        QR.Chrome.SkinScrollFrame(scrollFrame)
+    elseif QR.SkinScrollBar then
+        QR.SkinScrollBar(scrollFrame)
+    end
 
     local scrollChild = CreateFrame("Frame", nil, scrollFrame)
-    scrollChild:SetWidth(DROPDOWN_WIDTH - PADDING * 2 - 18)
+    scrollChild:SetWidth(DROPDOWN_WIDTH - PADDING * 2 - 20)
     scrollChild:SetHeight(1)
     scrollFrame:SetScrollChild(scrollChild)
     frame.scrollFrame = scrollFrame
     frame.scrollChild = scrollChild
 
-    -- ESC to close
-    table_insert(UISpecialFrames, "QRDestSearchDropdown")
+    -- Single flicker-free hover highlight texture
+    local hoverHighlight = scrollChild:CreateTexture(nil, "BACKGROUND")
+    hoverHighlight:SetColorTexture(0.75, 0.60, 0.22, 0.18)
+    hoverHighlight:Hide()
+    frame.hoverHighlight = hoverHighlight
 
-    -- Sync isShowing on hide (also handles ESC-to-close via UISpecialFrames)
     frame:SetScript("OnHide", function()
         DS.isShowing = false
+        DS.selectedIndex = nil
         DS._cachedWatchedQuests = nil
+        DS:CancelATTSearch()
+        if DS._searchTimer then DS._searchTimer:Cancel(); DS._searchTimer = nil end
+        if frame.hoverHighlight then frame.hoverHighlight:Hide() end
     end)
 
     frame:Hide()
@@ -677,7 +1001,14 @@ function DS:GetRow()
         -- otherwise, so a recycled result row overlaps the one below it.
         row:SetHeight(ROW_HEIGHT)
         if row.nameLabel then
-            row.nameLabel:SetWidth(220)
+            row.nameLabel:ClearAllPoints()
+            row.nameLabel:SetPoint("LEFT", row, "LEFT", 4, 0)
+            if row.tagLabel then
+                row.tagLabel:Show()
+                row.nameLabel:SetPoint("RIGHT", row.tagLabel, "LEFT", -6, 0)
+            else
+                row.nameLabel:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+            end
             row.nameLabel:SetWordWrap(false)
         end
         row:Show()
@@ -691,7 +1022,6 @@ function DS:GetRow()
     -- Name label
     local nameLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     nameLabel:SetPoint("LEFT", row, "LEFT", 4, 0)
-    nameLabel:SetWidth(220)
     nameLabel:SetJustifyH("LEFT")
     nameLabel:SetWordWrap(false)
     row.nameLabel = nameLabel
@@ -700,8 +1030,11 @@ function DS:GetRow()
     local tagLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     tagLabel:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     tagLabel:SetJustifyH("RIGHT")
-    tagLabel:SetWidth(80)
+    tagLabel:SetWidth(120)
+    tagLabel:SetWordWrap(false)
     row.tagLabel = tagLabel
+
+    nameLabel:SetPoint("RIGHT", tagLabel, "LEFT", -6, 0)
 
     -- Highlight on mouse over
     local highlight = row:CreateTexture(nil, "HIGHLIGHT")
@@ -751,8 +1084,11 @@ function DS:CreateSectionHeader(sectionKey, title, yOffset)
     local arrow = collapsed and "|cFFAAAAAA+ |r" or "|cFFAAAAAA- |r"
     row.nameLabel:SetText(arrow .. title)
     row.nameLabel:SetTextColor(1, 0.82, 0) -- Gold header color
-    row.nameLabel:SetWidth(260)
+    row.nameLabel:ClearAllPoints()
+    row.nameLabel:SetPoint("LEFT", row, "LEFT", 4, 0)
+    row.nameLabel:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.tagLabel:SetText("")
+    row.tagLabel:Hide()
 
     -- Click to toggle collapse
     row:SetScript("OnClick", function()
@@ -765,9 +1101,8 @@ function DS:CreateSectionHeader(sectionKey, title, yOffset)
     row:SetScript("OnEnter", function(btn)
         GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
         GameTooltip:AddLine(title, 1, 0.82, 0)
-        local tipText = L and L["SIDEBAR_COLLAPSE_TT"] or "Click to collapse/expand"
+        local tipText = L and (L["SECTION_COLLAPSE_TT"] or L["SIDEBAR_COLLAPSE_TT"]) or "Click to collapse/expand"
         GameTooltip:AddLine(tipText, 1, 1, 1)
-        QR.AddTooltipBranding(GameTooltip)
         GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function()
@@ -792,10 +1127,10 @@ function DS:CreateResultRow(entry, yOffset)
     row:SetPoint("TOPLEFT", self.frame.scrollChild, "TOPLEFT", 0, -yOffset)
     row:SetPoint("RIGHT", self.frame.scrollChild, "RIGHT", 0, 0)
 
-    -- Name (indented under header)
-    row.nameLabel:SetText("  " .. (entry.name or "?"))
+    -- Name (indented under header; escape untrusted strings for WoW UI codes)
+    local displayName = QR.EscapeUI and QR.EscapeUI(entry.name or "?") or (entry.name or "?")
+    row.nameLabel:SetText("  " .. displayName)
     row.nameLabel:SetTextColor(1, 1, 1)
-    row.nameLabel:SetWidth(220)
 
     -- Tag label with category info
     local tag = entry.tag or ""
@@ -812,11 +1147,15 @@ function DS:CreateResultRow(entry, yOffset)
         DS:SelectResult(entry)
     end or nil)
 
-    -- Tooltip
+    -- Tooltip + single flicker-free highlight
     row:SetScript("OnEnter", not entry.informational and function(btn)
+        if DS.frame and DS.frame.hoverHighlight then
+            DS.frame.hoverHighlight:ClearAllPoints()
+            DS.frame.hoverHighlight:SetAllPoints(btn)
+            DS.frame.hoverHighlight:Show()
+        end
         GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
         GameTooltip:AddLine(entry.name or "?", 1, 0.82, 0)
-        -- Zone info
         local mapID = entry.mapID or entry.zoneMapID
         if mapID and C_Map and C_Map.GetMapInfo then
             local mapInfo = C_Map.GetMapInfo(mapID)
@@ -824,8 +1163,7 @@ function DS:CreateResultRow(entry, yOffset)
                 GameTooltip:AddLine(mapInfo.name, 0.7, 0.7, 0.7)
             end
         end
-        -- Show quest ID in debug mode for troubleshooting
-        if entry.questID and QR.db and QR.db.debugMode then
+        if entry.questID and QR.debugMode then
             GameTooltip:AddLine(string_format("Quest ID: %d", entry.questID), 0.4, 0.4, 0.4)
         end
         if entry.source == "catalogue" then
@@ -844,21 +1182,27 @@ function DS:CreateResultRow(entry, yOffset)
         local hintKey = entry.currencyBack and "CURRENCY_VENDOR_BACK_TT"
             or entry.selectCurrency and "CURRENCY_VENDOR_OPEN_TT" or "DEST_SEARCH_ROUTE_TO_TT"
         GameTooltip:AddLine(L[hintKey], 0.5, 0.5, 0.5, true)
-        QR.AddTooltipBranding(GameTooltip)
         GameTooltip:Show()
     end or nil)
     row:SetScript("OnLeave", function()
+        if DS.frame and DS.frame.hoverHighlight then DS.frame.hoverHighlight:Hide() end
         GameTooltip_Hide()
     end)
 
     row._entryData = entry
     table_insert(self.rows, row)
     if entry.multiline then
+        row.tagLabel:Hide()
+        row.nameLabel:ClearAllPoints()
+        row.nameLabel:SetPoint("LEFT", row, "LEFT", 4, 0)
+        row.nameLabel:SetPoint("RIGHT", row, "RIGHT", -4, 0)
         row.nameLabel:SetWordWrap(true)
-        row.nameLabel:SetWidth(DROPDOWN_WIDTH - PADDING * 2 - 18)
-        row:SetHeight(ROW_HEIGHT * 3)
+        local textH = row.nameLabel.GetStringHeight and row.nameLabel:GetStringHeight() or 0
+        local rowH = math_max(ROW_HEIGHT * 2, math_ceil(textH) + 8)
+        row:SetHeight(rowH)
+        return row, yOffset + rowH
     end
-    return row, yOffset + (entry.multiline and ROW_HEIGHT * 3 or ROW_HEIGHT)
+    return row, yOffset + ROW_HEIGHT
 end
 
 -------------------------------------------------------------------------------
@@ -876,9 +1220,38 @@ function DS:RefreshDropdown(query)
 
     query = query or ""
     self._lastQuery = query
+    self.selectedIndex = nil
+    if self.frame.hoverHighlight then self.frame.hoverHighlight:Hide() end
+
+    local tab = self.activeTab or "all"
+    local showQuick = (query == "") and not self._currencyOnly and (tab == "all" or tab == "services")
+    if self.frame.quickPanel and self.frame.scrollFrame then
+        if showQuick then
+            self.frame.quickPanel:Show()
+            self.frame.scrollFrame:ClearAllPoints()
+            self.frame.scrollFrame:SetPoint("TOPLEFT", self.frame.quickPanel, "BOTTOMLEFT", 0, -4)
+            self.frame.scrollFrame:SetPoint("BOTTOMRIGHT", self.frame.footer, "TOPRIGHT", -14, 4)
+        else
+            self.frame.quickPanel:Hide()
+            self.frame.scrollFrame:ClearAllPoints()
+            self.frame.scrollFrame:SetPoint("TOPLEFT", self.frame, "TOPLEFT", PADDING, -PADDING - HEADER_AREA_H)
+            self.frame.scrollFrame:SetPoint("BOTTOMRIGHT", self.frame.footer, "TOPRIGHT", -14, 4)
+        end
+    end
 
     local results = self:CollectResults(query)
-    self:StartATTSearch(query, results.catalog)
+    if tab == "cities" then
+        results.dungeons, results.services, results.currencies = {}, {}, {}
+    elseif tab == "dungeons" then
+        results.waypoints, results.quests, results.cities, results.services, results.currencies, results.catalog = {}, {}, {}, {}, {}, {}
+    elseif tab == "services" then
+        results.waypoints, results.quests, results.cities, results.dungeons, results.catalog = {}, {}, {}, {}, {}
+    end
+    if tab == "all" or tab == "cities" then
+        self:StartATTSearch(query, results.catalog)
+    else
+        self:CancelATTSearch()
+    end
     if self._currencyOnly then
         results.waypoints, results.quests, results.cities, results.dungeons, results.services, results.catalog = {}, {}, {}, {}, {}, {}
         if self._selectedCurrencyID then
@@ -900,6 +1273,42 @@ function DS:RefreshDropdown(query)
 
     local yOffset = 0
     local totalRows = 0
+
+    -- 0. Recent Destinations (only on empty query & All tab)
+    if query == "" and not self._currencyOnly and (self.activeTab or "all") == "all"
+        and QR.db and type(QR.db.recentDestinations) == "table" and #QR.db.recentDestinations > 0 then
+        local title = L and L["DEST_SEARCH_RECENT"] or "Recent"
+        local _, newY = self:CreateSectionHeader("recent", title, yOffset)
+        yOffset = newY
+        totalRows = totalRows + 1
+        if not self.collapsedSections["recent"] then
+            for _, recent in ipairs(QR.db.recentDestinations) do
+                if type(recent) == "table" and QR.IsPublicString(recent.name) then
+                    local _, newY2 = self:CreateResultRow(recent, yOffset)
+                    yOffset = newY2
+                    totalRows = totalRows + 1
+                end
+            end
+        end
+    end
+
+    -- 0.5 Active Abundance Harvest Cave (Retail Midnight)
+    if not self._currencyOnly and ((self.activeTab or "all") == "all" or self.activeTab == "services")
+        and QR.Abundance and QR.Abundance.GetActive then
+        local activeAbund = QR.Abundance:GetActive()
+        if activeAbund and (query == "" or string_find(string_lower(activeAbund.name or "abundance"), string_lower(query), 1, true)) then
+            local entry = {
+                name = activeAbund.name or L["ABUNDANCE_PLACE"] or "Abundant Harvest",
+                mapID = activeAbund.mapID,
+                x = activeAbund.x,
+                y = activeAbund.y,
+                tag = "|cFFAA66FF" .. (L["ABUNDANCE_TAG"] or "Abundance") .. "|r",
+            }
+            local _, newY = self:CreateResultRow(entry, yOffset)
+            yOffset = newY
+            totalRows = totalRows + 1
+        end
+    end
 
     -- 1. Active Waypoints section
     if #results.waypoints > 0 then
@@ -1005,6 +1414,7 @@ function DS:RefreshDropdown(query)
                 nearestRow.nameLabel:SetText("  " .. nearestLabel)
                 nearestRow.nameLabel:SetTextColor(0.4, 0.8, 1)  -- Blue highlight for auto-pick
                 nearestRow.tagLabel:SetText("")
+                nearestRow._entryData = { name = nearestLabel, serviceType = svc.serviceType }
 
                 nearestRow:SetScript("OnClick", function()
                     PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -1017,7 +1427,6 @@ function DS:RefreshDropdown(query)
                     GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
                     GameTooltip:AddLine(nearestLabel, 1, 0.82, 0)
                     GameTooltip:AddLine(L and L["DEST_SEARCH_ROUTE_TO_TT"] or "Click to calculate route", 0.5, 0.5, 0.5, true)
-                    QR.AddTooltipBranding(GameTooltip)
                     GameTooltip:Show()
                 end)
                 nearestRow:SetScript("OnLeave", function() GameTooltip_Hide() end)
@@ -1124,11 +1533,12 @@ function DS:RefreshDropdown(query)
         local _, nextY = self:CreateResultRow({ name = L["CATALOG_SEARCH_LANGUAGE"], informational = true, multiline = true }, yOffset)
         yOffset = nextY
     end
-    local maxHeight = MAX_VISIBLE_ROWS * ROW_HEIGHT
-    local contentHeight = yOffset
-    local visibleHeight = contentHeight < maxHeight and contentHeight or maxHeight
-    self.frame:SetHeight(visibleHeight + PADDING * 2)
-    self.frame.scrollChild:SetHeight(contentHeight)
+    local maxHeight = POPOVER_MAX_HEIGHT
+    local chromeH = PADDING * 2 + HEADER_AREA_H + (showQuick and QUICK_SERVICES_H + 4 or 0) + FOOTER_H + 8
+    local desired = yOffset + chromeH
+    local visibleHeight = desired < maxHeight and math.max(desired, 220) or maxHeight
+    self.frame:SetHeight(visibleHeight)
+    self.frame.scrollChild:SetHeight(yOffset)
 end
 
 -------------------------------------------------------------------------------
@@ -1155,8 +1565,11 @@ end
 
 --- Show the dropdown, optionally anchored to a frame
 -- @param anchorFrame Frame|nil The frame to anchor below
-function DS:ShowDropdown(anchorFrame)
-    if InCombatLockdown() then return end
+function DS:ShowDropdown(anchorFrame, skipRefresh)
+    if InCombatLockdown() then
+        QR:Print((QR.L and QR.L["CANNOT_USE_IN_COMBAT"]) or "Cannot use during combat")
+        return
+    end
     self._currencyOnly = nil
     self._selectedCurrencyID = nil
 
@@ -1164,24 +1577,63 @@ function DS:ShowDropdown(anchorFrame)
         self:CreateDropdown()
     end
 
-    -- Anchor below the provided frame, or center on screen
+    -- Anchor flush over header bar inside MainFrame, or center-top spotlight on screen
     self.frame:ClearAllPoints()
     if anchorFrame then
-        self.frame:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", 0, -4)
+        self.frame:SetPoint("TOP", anchorFrame, "TOP", 0, 4)
     else
-        self.frame:SetPoint("CENTER", UIParent, "CENTER")
+        self.frame:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
     end
 
     -- Resolve watched quest waypoints once (expensive operation)
     self:ResolveWatchedQuests()
 
-    self:RefreshDropdown("")
     self.frame:Show()
     self.isShowing = true
+    if not skipRefresh then
+        self:RefreshDropdown(self.searchBox and self.searchBox:GetText() or "")
+    end
+    if self.searchBox and self.searchBox.SetFocus then
+        self.searchBox:SetFocus()
+        if self.searchBox.HighlightText then
+            self.searchBox:HighlightText()
+        end
+    end
+end
+
+function DS:Show(anchorFrame)
+    return self:ShowDropdown(anchorFrame)
+end
+
+function DS:ToggleStandalone()
+    if self.isShowing then
+        self:HideDropdown()
+    else
+        self:ShowDropdown(nil)
+    end
+end
+
+function DS:ShowWithQuery(query)
+    self.activeTab = "all"
+    self:ShowDropdown(nil, true)
+    if not self.isShowing then return end
+    if self.frame then UpdateTabAppearance(self.frame) end
+    if self.searchBox then
+        self:SetSearchText(query or "")
+    end
+    self:RefreshDropdown(query or "")
+end
+
+function DS:ShowTab(tabKey)
+    self.activeTab = tabKey or "all"
+    self:ShowDropdown(nil, true)
+    if not self.isShowing then return end
+    if self.frame then UpdateTabAppearance(self.frame) end
+    self:RefreshDropdown(self.searchBox and self.searchBox:GetText() or "")
 end
 
 function DS:ShowCurrencyDropdown(anchorFrame)
-    self:ShowDropdown(anchorFrame)
+    self:ShowDropdown(anchorFrame, true)
     if not self.isShowing then return end
     self._currencyOnly = true
     self.collapsedSections.currencies = false
@@ -1256,7 +1708,8 @@ function DS:SelectResult(entry)
         mapID, x, y = waypoint.mapID, waypoint.x, waypoint.y
     end
     if mapID and x and y and QR.POIRouting then
-        QR.POIRouting:RouteToMapPosition(mapID, x, y)
+        RecordRecentDestination(entry)
+        QR.POIRouting:RouteToMapPosition(mapID, x, y, nil, nil, entry.name)
     else
         QR:Print(QR.L["DESTINATION_UNAVAILABLE"])
         return

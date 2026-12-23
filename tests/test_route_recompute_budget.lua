@@ -29,7 +29,9 @@ local function withCountedRoutes(body)
         titles = MockWoW.config.questTitles,
         calculate = QR.PathCalculator.CalculatePath,
         enabled = QTB.enabled,
+        questButtonMode = QR.db and QR.db.questButtonMode,
     }
+    if QR.db then QR.db.questButtonMode = "all" end
 
     MockWoW.config.inCombatLockdown = false
     MockWoW.config.playerX, MockWoW.config.playerY = 0.5, 0.5
@@ -84,6 +86,7 @@ local function withCountedRoutes(body)
     MockWoW.config.knownSpells[3561] = saved.knownSpell
     QTB.enabled = saved.enabled
     QTB.ROUTES_PER_MINUTE = saved.routesPerMinute
+    if QR.db then QR.db.questButtonMode = saved.questButtonMode end
     QTB:ResetRouteBudget()
     if not ok then error(err, 0) end
 end

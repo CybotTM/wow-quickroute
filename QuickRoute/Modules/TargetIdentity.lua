@@ -57,7 +57,7 @@ function Identity:IsActiveObjective(questID)
     local questLog = _G.C_QuestLog
     if not (questLog and questLog.IsOnQuest) then return false end
     local ok, onQuest = pcall(questLog.IsOnQuest, questID)
-    return ok and onQuest == true
+    return ok and not (issecretvalue and issecretvalue(onQuest)) and onQuest == true
 end
 
 --- The role a quest destination really has for this character.

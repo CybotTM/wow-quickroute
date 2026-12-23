@@ -498,6 +498,15 @@ function MR:CollectTomTomWaypoints()
     return stops
 end
 
+function MR:GetActiveProgress()
+    if not self.stops or #self.stops == 0 then return nil end
+    local idx = self.currentIndex or 1
+    local stop = self.stops[idx] or self.stops[1]
+    local total = self.total and self.total > 0 and self.total or (#self.stops + (self.completed or 0))
+    local stepNum = (self.completed or 0) + idx
+    return stepNum, total, stop and title(stop) or ""
+end
+
 function MR:Start(stops, fastestNext)
     if type(stops) ~= "table" or #stops == 0 or #stops > self.MAX_STOPS then
         return false, QR.L["MULTI_LIMIT"]
@@ -514,6 +523,7 @@ function MR:Start(stops, fastestNext)
     self.stops, self.fastestNext = copy, fastestNext ~= false
     self.total = #copy
     self:Save()
+    if self.frame then self.frame:Hide() end
     self.closes = QR.MainFrame and QR.MainFrame.closeCount
     self:SelectNext()
     return true
@@ -522,6 +532,10 @@ end
 function MR:DisplayRoute(stop, result)
     local waypoint = { mapID = stop.mapID, x = stop.x, y = stop.y, title = title(stop) }
     if QR.db then QR.db.lastDestination = waypoint end
+    if QR.Journey and QR.Journey.SOURCE and QR.Journey.SOURCE.MULTI_ROUTE then
+        QR.Journey:TakeOver(QR.Journey.SOURCE.MULTI_ROUTE, waypoint)
+        QR.Journey:Lock(QR.Journey.SOURCE.MULTI_ROUTE)
+    end
     -- The leg is chosen across frames. A route window the player closed after
     -- starting the trip or confirming a stop stays closed; the leg is saved and
     -- locked, so the next open routes to it.
@@ -695,6 +709,9 @@ function MR:Next()
     self:Save()
     self.closes = QR.MainFrame and QR.MainFrame.closeCount
     if #self.stops == 0 then
+        if QR.Journey and QR.Journey.SOURCE and QR.Journey.SOURCE.MULTI_ROUTE then
+            QR.Journey:Release(QR.Journey.SOURCE.MULTI_ROUTE)
+        end
         self.message = QR.L["MULTI_COMPLETE"]
         self:UpdateStatus()
     else
@@ -716,6 +733,9 @@ function MR:Clear()
     self.stops, self.completed, self.total = {}, 0, 0
     self.currentIndex, self.busy = nil, false
     self.planCost, self.planMethod = nil, nil
+    if QR.Journey and QR.Journey.SOURCE and QR.Journey.SOURCE.MULTI_ROUTE then
+        QR.Journey:Release(QR.Journey.SOURCE.MULTI_ROUTE)
+    end
     self:Save()
     self.message = QR.L["MULTI_EMPTY"]
     self:UpdateStatus()
@@ -782,28 +802,43 @@ function MR:Show()
     if InCombatLockdown() then QR:Print(QR.L["CANNOT_USE_IN_COMBAT"]); return end
     if not self.frame then
         local L = QR.L
-        local frame = QR.CreateStandardWindow({ name = "QuickRouteMultiRouteFrame", title = L["MULTI_TITLE"], width = 580, height = 684 })
+        local frame
+        if QR.Chrome and QR.Chrome.CreateParchmentDrawer then
+            frame = QR.Chrome.CreateParchmentDrawer({
+                name = "QuickRouteMultiRouteFrame",
+                title = L["MULTI_TITLE"],
+                width = 440,
+                height = 560,
+                saveKey = "multiRoute",
+                frameStrata = "HIGH",
+            })
+        else
+            frame = QR.CreateStandardWindow({ name = "QuickRouteMultiRouteFrame", title = L["MULTI_TITLE"], width = 440, height = 560 })
+        end
         self.frame = frame
-        local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        hint:SetPoint("TOPLEFT", 16, -42)
-        hint:SetWidth(548)
+        local host = frame.Content or frame
+        local PARCH_INK = "|cFF1F1912"
+        local PARCH_SUB = "|cFF5C4D3B"
+        local hint = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hint:SetPoint("TOPLEFT", 6, -4)
+        hint:SetWidth(402)
         hint:SetJustifyH("LEFT")
-        hint:SetText(L["MULTI_HINT"])
-        local inputSurface = frame:CreateTexture(nil, "BACKGROUND")
-        inputSurface:SetPoint("TOPLEFT", 12, -92)
-        inputSurface:SetSize(546, 144)
-        inputSurface:SetColorTexture(0, 0, 0, 0.25)
-        local scroll = CreateFrame("ScrollFrame", "QuickRouteMultiRouteScroll", frame, "UIPanelScrollFrameTemplate")
-        scroll:SetPoint("TOPLEFT", 16, -100)
-        scroll:SetSize(526, 130)
+        hint:SetText(PARCH_SUB .. L["MULTI_HINT"] .. "|r")
+        local inputSurface = host:CreateTexture(nil, "BACKGROUND")
+        inputSurface:SetPoint("TOPLEFT", 4, -44)
+        inputSurface:SetSize(404, 120)
+        inputSurface:SetColorTexture(0.08, 0.07, 0.06, 0.88)
+        local scroll = CreateFrame("ScrollFrame", "QuickRouteMultiRouteScroll", host, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 8, -50)
+        scroll:SetSize(382, 108)
         local edit = CreateFrame("EditBox", nil, scroll)
         edit:SetMultiLine(true)
         if edit.SetJustifyV then edit:SetJustifyV("TOP") end
         if edit.SetTextInsets then edit:SetTextInsets(6, 6, 6, 6) end
         edit:SetAutoFocus(false)
         edit:SetFontObject("ChatFontNormal")
-        edit:SetWidth(520)
-        edit:SetHeight(130)
+        edit:SetWidth(374)
+        edit:SetHeight(108)
         edit:SetMaxLetters(8192)
         edit:SetScript("OnEscapePressed", function(box) box:ClearFocus() end)
         scroll:SetScrollChild(edit)
@@ -812,29 +847,30 @@ function MR:Show()
         if #self.stops > 0 then
             local lines = {}
             for i, stop in ipairs(self.stops) do
-                lines[i] = format("/way #%d %.2f %.2f %s", stop.mapID, stop.x*100, stop.y*100, stop.title or "")
+                local safeTitle = (type(stop.title) == "string" and stop.title or ""):gsub("[\r\n]+", " ")
+                lines[i] = format("/way #%d %.2f %.2f %s", stop.mapID, stop.x*100, stop.y*100, safeTitle)
             end
             edit:SetText(concat(lines, "\n"))
         end
-        local mode = QR.CreateModernCheckbox(frame, 20)
-        mode:SetPoint("TOPLEFT", 16, -240)
+        local mode = QR.CreateModernCheckbox(host, 20)
+        mode:SetPoint("TOPLEFT", 6, -172)
         mode:SetChecked(self.fastestNext ~= false)
-        local label = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local label = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         label:SetPoint("LEFT", mode, "RIGHT", 8, 0)
-        label:SetSize(510, 32)
+        label:SetSize(368, 28)
         label:SetJustifyH("LEFT")
-        label:SetText(L["MULTI_FASTEST_NEXT"])
-        local itineraryTitle = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        itineraryTitle:SetPoint("TOPLEFT", 16, -282)
-        itineraryTitle:SetText(L["MULTI_ITINERARY"])
-        local itineraryScroll = CreateFrame("ScrollFrame", "QuickRouteMultiItinerary", frame, "UIPanelScrollFrameTemplate")
-        itineraryScroll:SetPoint("TOPLEFT", 16, -306)
-        itineraryScroll:SetSize(526, 214)
+        label:SetText(PARCH_INK .. L["MULTI_FASTEST_NEXT"] .. "|r")
+        local itineraryTitle = host:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        itineraryTitle:SetPoint("TOPLEFT", 6, -206)
+        itineraryTitle:SetText(PARCH_INK .. L["MULTI_ITINERARY"] .. "|r")
+        local itineraryScroll = CreateFrame("ScrollFrame", "QuickRouteMultiItinerary", host, "UIPanelScrollFrameTemplate")
+        itineraryScroll:SetPoint("TOPLEFT", 6, -226)
+        itineraryScroll:SetSize(382, 166)
         local itineraryBody = CreateFrame("Frame", nil, itineraryScroll)
-        itineraryBody:SetSize(520, 214)
+        itineraryBody:SetSize(374, 166)
         local itinerary = itineraryBody:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         itinerary:SetPoint("TOPLEFT")
-        itinerary:SetWidth(520)
+        itinerary:SetWidth(374)
         itinerary:SetJustifyH("LEFT")
         itinerary:SetJustifyV("TOP")
         itineraryScroll:SetScrollChild(itineraryBody)
@@ -842,34 +878,36 @@ function MR:Show()
         self.itinerary = itinerary
         itineraryBody:SetScript("OnSizeChanged", function() itinerary:SetWidth(itineraryBody:GetWidth()) end)
         self.itineraryBody = itineraryBody
-        local function button(text, x, callback, y, width)
-            local btn = QR.CreateModernButton(frame, width or 132, 26)
-            btn:SetPoint("BOTTOMLEFT", x, y or 80)
+        local function button(text, x, callback, y, width, tooltipText)
+            local btn = QR.CreateModernButton(host, width or 96, 26)
+            btn:SetPoint("BOTTOMLEFT", x, y or 52)
             btn:SetText(text)
             btn:SetScript("OnClick", function()
-                PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-                if InCombatLockdown() then return end
+                if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+                if InCombatLockdown() then QR:Print(L["CANNOT_USE_IN_COMBAT"]); return end
                 callback()
             end)
+            if tooltipText then
+                btn:SetScript("OnEnter", function(owner)
+                    if GameTooltip then
+                        GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+                        GameTooltip:SetText(text, 1, 0.82, 0)
+                        GameTooltip:AddLine(tooltipText, 0.85, 0.85, 0.85, true)
+                        GameTooltip:Show()
+                    end
+                end)
+                btn:SetScript("OnLeave", GameTooltip_Hide)
+            end
             return btn
         end
-        -- A line whose comma pair reads two ways gets one button per reading.
-        -- The choice belongs to the paste it was made for: a changed paste
-        -- starts with no choices, so an old answer never reads a new line.
         local choices, choicesFor = {}, nil
         local offer
         local function start(stops, err, report)
-            -- Only when the choice is the one thing left. Offered under another
-            -- failure -- too many lines, an unreadable line -- a click could
-            -- not import anything, and fixing that failure means editing the
-            -- paste, which drops the choice again.
             offer(err == L["MULTI_IMPORT_CHOOSE"] and report or nil)
             local preview = self:FormatImportReport(report)
             if stops then
                 edit:ClearFocus()
                 self:Start(stops, mode:GetChecked())
-                -- Warnings survive the successful start: a skipped heading is
-                -- still something the player has to be able to see.
                 if preview and self:ImportHasWarnings(report) then
                     self.message = preview
                     self:UpdateStatus()
@@ -887,9 +925,6 @@ function MR:Show()
         local withdraw
         local function choose(reading)
             local pending = self.pendingCommaChoice
-            -- A button standing for a paste that has changed since is
-            -- withdrawn rather than obeyed: importing on its click would start
-            -- a trip from text the player never confirmed.
             if not (pending and pending.text == edit:GetText() and choicesFor == pending.text) then
                 withdraw()
                 return
@@ -897,14 +932,13 @@ function MR:Show()
             choices[pending.key] = reading
             importPaste()
         end
-        self.commaDecimalButton = button("", 16, function() choose("decimal") end, 118, 269)
-        self.commaPairButton = button("", 295, function() choose("pair") end, 118, 269)
+        self.commaDecimalButton = button("", 4, function() choose("decimal") end, 88, 198)
+        self.commaPairButton = button("", 210, function() choose("pair") end, 88, 198)
         withdraw = function()
             self.pendingCommaChoice = nil
             self.commaDecimalButton:Hide()
             self.commaPairButton:Hide()
         end
-        -- For MR:Clear, which the slash commands reach without the window.
         self.withdrawCommaChoice = withdraw
         withdraw()
         offer = function(report)
@@ -918,17 +952,16 @@ function MR:Show()
             self.commaDecimalButton:Show()
             self.commaPairButton:Show()
         end
-        -- Editing the paste withdraws a choice offered for the old text.
         edit:SetScript("OnTextChanged", function(_, userInput)
             if userInput then withdraw() end
         end)
-        self.startButton = button(L["MULTI_START"], 16, importPaste)
-        button(L["MULTI_TOMTOM"], 154, function() start(self:CollectTomTomWaypoints()) end)
-        button(L["MULTI_NEXT"], 292, function() self:Next() end)
-        self.clearButton = button(L["MULTI_CLEAR"], 430, function() self:Clear() end)
-        self.statusLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        self.statusLabel:SetPoint("BOTTOMLEFT", 16, 14)
-        self.statusLabel:SetSize(548, 54)
+        self.startButton = button(L["MULTI_START"], 4, importPaste, 52, 96, L["MULTI_START_TT"] or "Parse waypoints and start multi-stop trip")
+        button(L["MULTI_TOMTOM"], 106, function() start(self:CollectTomTomWaypoints()) end, 52, 96, L["MULTI_TOMTOM_TT"] or "Import all active TomTom waypoints")
+        button(L["MULTI_NEXT"], 208, function() self:Next() end, 52, 96, L["MULTI_NEXT_TT"] or "Advance to the next stop")
+        self.clearButton = button(L["MULTI_CLEAR"], 310, function() self:Clear() end, 52, 96, L["MULTI_CLEAR_TT"] or "Clear all stops and stop the trip")
+        self.statusLabel = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        self.statusLabel:SetPoint("BOTTOMLEFT", 6, 4)
+        self.statusLabel:SetSize(400, 42)
         self.statusLabel:SetJustifyH("LEFT")
     end
     QR.FitWindowScale(self.frame, QR.db and QR.db.windowScale or 1)

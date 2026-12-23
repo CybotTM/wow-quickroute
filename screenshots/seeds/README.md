@@ -19,10 +19,10 @@ The [published manifest](../render-provenance.txt) contains the per-image record
 
 ## Scene groups
 
-- **Player:** Settings, small-screen teleport inventory, overlapping help/menu/settings, map sidebar and acquisition/currency empty states.
+- **Player:** Settings, small-screen Teleport Atlas, Wayfinder spotlight, World Map flyout (`QRWorldMapFlyout`), and acquisition/currency empty states.
 - **ATT:** removed acquisition labels, icon badge, acquisition help, Vilo's purchase requirements, item search and vendor search.
 - **Features:** a three-stop trip after completing its first stop, plus paired classic-Uldum routes with present/past phase assumptions. The present-phase route contains a Zidormi transition; the past-phase route does not.
-- **Gallery:** a dungeon route, owned teleport inventory, compact teleport menu, and a quest route with a matching tracker button.
+- **Gallery:** a dungeon route, owned Teleport Atlas, Journal view (`gallery-quick`), Wayfinder spotlight (`gallery-wayfinder`), and a quest route with a matching tracker button.
 
 The Settings image and other simulated native frames retain the simulator locale and addon list. Its world background does not recreate the player's 3D scene. These differences are not evidence of an addon layout change.
 

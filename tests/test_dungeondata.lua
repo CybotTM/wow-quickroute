@@ -1002,3 +1002,32 @@ T:run("DungeonData: runtime map without a position cannot corrupt existing entra
     resetDungeonData()
     QR.DungeonData:Initialize()
 end)
+
+T:run("DungeonData: filters EJ overview 1319 and provides coordinates for 1324", function(t)
+    resetDungeonData()
+    local oldGetByIndex = _G.EJ_GetInstanceByIndex
+    local oldGetTiers = _G.EJ_GetNumTiers
+    _G.EJ_GetNumTiers = function() return 1 end
+    _G.EJ_GetInstanceByIndex = function(index, isRaid)
+        if not isRaid and index == 1 then return 1319, "Keystone Dungeons" end
+        if isRaid and index == 1 then return 1324, "The Unbinding of Kith'ix" end
+        return nil
+    end
+    local ok, err = pcall(function()
+        QR.DungeonData:ScanInstances()
+        QR.DungeonData:MergeStaticFallback()
+    end)
+    _G.EJ_GetInstanceByIndex, _G.EJ_GetNumTiers = oldGetByIndex, oldGetTiers
+    if not ok then error(err, 0) end
+
+    t:assertNil(QR.DungeonData.instances[1319], "Keystone Dungeons overview (1319) is filtered out")
+    local kith = QR.DungeonData.instances[1324]
+    t:assertNotNil(kith, "The Unbinding of Kith'ix (1324) exists")
+    t:assertEqual(2509, kith and kith.zoneMapID, "1324 resolves to Vaults of Atal'Utek (2509)")
+    t:assertNotNil(kith and kith.x, "1324 has x coordinate")
+    t:assertNotNil(kith and kith.y, "1324 has y coordinate")
+    t:assertTrue(kith and kith.x >= 0 and kith.x <= 1, "1324 x in [0, 1]")
+    t:assertTrue(kith and kith.y >= 0 and kith.y <= 1, "1324 y in [0, 1]")
+    resetDungeonData()
+    QR.DungeonData:Initialize()
+end)

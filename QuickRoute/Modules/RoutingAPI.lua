@@ -200,7 +200,7 @@ function API:CalculateRoute(request, callback)
     end
     local title = type(request.title) == "string" and request.title or nil
     local owner = request.owner
-    if owner ~= nil and (type(owner) ~= "string" or owner == "") then
+    if owner ~= nil and (type(owner) ~= "string" or owner == "" or #owner > 128) then
         return nil, { reason = "invalid_request" }
     end
     -- What the target is, not only where. A consumer that asks for a quest
@@ -210,7 +210,7 @@ function API:CalculateRoute(request, callback)
     -- An owner that already has a request waiting replaces it, so the queue
     -- does not grow and the request is always taken.
     local pending, replaces = PendingRequests(owner and OwnerKey(owner))
-    local handle = { cancelled = false }
+    local handle = { cancelled = false, owner = owner }
     issued[handle] = true
     if not replaces and pending >= API.MAX_PENDING then
         -- Through the callback only, the way `superseded` arrives. A version 1
@@ -298,6 +298,9 @@ function API:Cancel(handle)
     handle.withdrawn = true
     -- Exactly this request. Cancelling everything took the dungeon offer's
     -- search and the route panel's with it.
+    if handle.owner and latestByOwner[handle.owner] == handle then
+        latestByOwner[handle.owner] = nil
+    end
     QR.PathCalculator:CancelRequest(handle.generation)
     return true
 end
@@ -306,10 +309,20 @@ end
 -- The destination is required. Without it the refusal was stamped "applies
 -- everywhere" and closed the connection for the player's own routes too.
 -- @param destination table {mapID, x, y}
--- @return boolean False when the destination is missing
+-- @return boolean False when the destination is missing or invalid
 function API:RejectStep(from, to, destination)
-    if type(destination) ~= "table" or type(destination.mapID) ~= "number" then return false end
-    return QR.PathCalculator:ExcludeEdge(from, to, destination)
+    if not QR.IsPublicString(from) or from == "" then return false end
+    if not QR.IsPublicString(to) or to == "" then return false end
+    if type(destination) ~= "table" or not QR.IsPublicPositiveInt(destination.mapID) then
+        return false
+    end
+    if destination.x ~= nil or destination.y ~= nil then
+        if not QR.IsPublicNumber(destination.x) or destination.x < 0 or destination.x > 1
+            or not QR.IsPublicNumber(destination.y) or destination.y < 0 or destination.y > 1 then
+            return false
+        end
+    end
+    return QR.PathCalculator:ExcludeEdge(from, to, destination, true)
 end
 
 --- Take back a refusal.

@@ -7,6 +7,7 @@ local pairs, ipairs, type, tostring = pairs, ipairs, type, tostring
 local string_format = string.format
 local math_huge = math.huge
 local math_floor = math.floor
+local math_max = math.max
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
 local GetTime = GetTime
@@ -621,7 +622,7 @@ function QTB:Initialize()
         icon:SetAllPoints()
         btn.icon = icon
 
-        -- Tooltip handlers
+        -- Tooltip handlers (preserve RegisterForClicks("AnyDown", "AnyUp") for ActionButtonUseKeyDown)
         btn:SetScript("OnEnter", function(self)
             if not self.tooltipText then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -629,18 +630,18 @@ function QTB:Initialize()
             if self.tooltipSubtext then
                 GameTooltip:AddLine(self.tooltipSubtext, 0.7, 0.7, 0.7, true)
             end
-            QR.AddTooltipBranding(GameTooltip)
+            GameTooltip:AddLine(QR.L["QUEST_BTN_RIGHT_CLICK_TT"] or "Right-click: Open QuickRoute route", 0.55, 0.80, 0.95, true)
             GameTooltip:Show()
         end)
         btn:SetScript("OnLeave", function(self)
             GameTooltip_Hide()
         end)
 
-        -- Micro-icon for brand identification
-        QR.AddMicroIcon(btn, 8)
-
         self.pool[i] = btn
     end
+
+    -- Native "Route" button inside Quest Details pane (World Map Quest Log)
+    self:InstallQuestLogDetailButton()
 
     -- Create the OnUpdate frame for positioning
     self.updateFrame = CreateFrame("Frame")
@@ -701,6 +702,7 @@ local function ClearButtonAction(btn)
     btn:SetAttribute("house-plot-id", nil)
     btn:SetScript("PreClick", nil)
     btn:SetScript("PostClick", nil)
+    btn.qrOnRightClick = nil
     btn.teleportID, btn.sourceType, btn.equipSlot = nil, nil, nil
 end
 
@@ -709,6 +711,7 @@ end
 local function ReleaseButton(btn)
     if not btn then return end
     if InCombatLockdown() then return end
+    if QR.AreActionsRestricted and QR:AreActionsRestricted() then return end
 
     btn:Hide()
     btn:ClearAllPoints()
@@ -775,6 +778,7 @@ function QTB:ReleaseAllButtons()
     if self.flightChoices then wipe(self.flightChoices) end
     if self.movementFrame then self.movementFrame:Hide() end
     if InCombatLockdown() then return end
+    if QR.AreActionsRestricted and QR:AreActionsRestricted() then return end
 
     for questID, btn in pairs(self.activeButtons) do
         ReleaseButton(btn)
@@ -813,6 +817,17 @@ local function ConfigureButton(btn, teleportID, sourceType, data)
         -- A retained quest button may now cast a different teleport whose
         -- texture is not cached yet. Never leave the previous action's icon.
         btn.icon:SetTexture(iconID or 134400)
+        if QR.CropIcon then QR.CropIcon(btn.icon) end
+    end
+
+    -- Right-click opens full QuickRoute route for this quest (dispatched by SecureButtons PostClick)
+    btn.qrOnRightClick = function(selfBtn)
+        local qid = selfBtn.questID
+        if qid and QR.Catalog and QR.Catalog.RouteToQuest then
+            QR.Catalog:RouteToQuest(qid, "target")
+        elseif QR.UI and QR.UI.Show then
+            QR.UI:Show("quest-button")
+        end
     end
 
     -- Set tooltip
@@ -831,17 +846,45 @@ end
 -- Quest Watch List & Button Refresh
 -------------------------------------------------------------------------------
 
---- Get currently tracked quest IDs
+local function IsPublicPositiveID(val)
+    return not (issecretvalue and issecretvalue(val)) and type(val) == "number" and val == val and val > 0
+end
+
+local function IsQuestHandledByStrip(questID)
+    if not IsPublicPositiveID(questID) then return false end
+    if not (QR.RouteTracker and QR.RouteTracker.isShowing and QR.RouteTracker.result) then
+        return false
+    end
+    if QR.RouteTracker.result.waypointSource ~= "quest" then return false end
+    local superID = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
+    if not IsPublicPositiveID(superID) then return false end
+    return superID == questID
+end
+
+--- Get currently tracked quest IDs respecting QR.db.questButtonMode & strip dedup.
 -- @return table Array of quest IDs
 local function GetTrackedQuestIDs()
+    local mode = QR.db and QR.db.questButtonMode or "supertracked"
+    if mode == "off" then return {} end
+
     local quests = {}
+    if mode == "supertracked" then
+        local superID = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID
+            and C_SuperTrack.GetSuperTrackedQuestID()
+        if IsPublicPositiveID(superID) and not IsQuestHandledByStrip(superID) then
+            quests[1] = superID
+        end
+        return quests
+    end
 
     if C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetQuestIDForQuestWatchIndex then
         local numWatches = C_QuestLog.GetNumQuestWatches()
-        for i = 1, numWatches do
-            local questID = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
-            if questID and questID > 0 then
-                quests[#quests + 1] = questID
+        if IsPublicPositiveID(numWatches) then
+            for i = 1, numWatches do
+                local questID = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
+                if IsPublicPositiveID(questID) and not IsQuestHandledByStrip(questID) then
+                    quests[#quests + 1] = questID
+                end
             end
         end
     end
@@ -855,6 +898,7 @@ function QTB:RefreshButtons()
     self:CancelRefresh()
     if not self.initialized then return end
     if InCombatLockdown() then return end
+    if QR.AreActionsRestricted and QR:AreActionsRestricted() then return end
     -- After a fight the refresh waits (QR.POST_COMBAT_GRACE): one timer runs
     -- it when the wait is over, whatever asked for it meanwhile. The buttons
     -- on screen follow the tracker again at once.
@@ -1199,6 +1243,7 @@ function QTB:OnUpdate(elapsed)
     self.updateElapsed = 0
 
     if InCombatLockdown() then return end
+    if QR.AreActionsRestricted and QR:AreActionsRestricted() then return end
 
     -- Nothing to position. The frame is hidden when the last button goes, so
     -- this is belt and braces -- but walking the tracker's whole module tree
@@ -1221,31 +1266,33 @@ function QTB:OnUpdate(elapsed)
         return
     end
 
-    -- Position each active button next to its quest block
+    -- Position each active button next to its quest block header with left-edge safety
     for questID, btn in pairs(self.activeButtons) do
         local block = questBlocks[questID]
         if block and block:IsVisible() then
-            local left = block:GetLeft()
-            local top = block:GetTop()
-            local bottom = block:GetBottom()
-            if left and top and bottom then
-                local centerY = (top + bottom) / 2
-                local anchorX = left + BUTTON_OFFSET_X
-                local scale = block:GetEffectiveScale() / UIParent:GetEffectiveScale()
-                -- Re-anchoring invalidates the frame's layout, so it is done
-                -- only when the block actually moved. The tracker is static
-                -- most of the time, and this runs five times a second.
-                -- SecureButtons' overlay loop guards the same way.
-                if btn._lastX ~= anchorX or btn._lastY ~= centerY or btn._lastScale ~= scale then
-                    btn:SetScale(scale)
-                    btn:ClearAllPoints()
-                    btn:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", anchorX, centerY)
-                    btn._lastX, btn._lastY, btn._lastScale = anchorX, centerY, scale
+            local anchorRegion = (block.HeaderText and block.HeaderText.GetLeft and block.HeaderText) or block
+            local left = anchorRegion:GetLeft() or block:GetLeft()
+            local top = anchorRegion:GetTop() or block:GetTop()
+            local bottom = anchorRegion:GetBottom() or block:GetBottom()
+                local scale = 1
+                local bScale = block.GetEffectiveScale and block:GetEffectiveScale()
+                local uScale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()
+                if QR.IsPublicNumber(bScale) and QR.IsPublicNumber(uScale) and uScale > 0 then
+                    scale = bScale / uScale
                 end
-                if not btn:IsShown() then
-                    btn:Show()
+                if QR.IsPublicNumber(left) and QR.IsPublicNumber(top) and QR.IsPublicNumber(bottom) then
+                    local centerY = (top + bottom) / 2
+                    local anchorX = math_max(24, left + BUTTON_OFFSET_X)
+                    if btn._lastX ~= anchorX or btn._lastY ~= centerY or btn._lastScale ~= scale then
+                        btn:SetScale(scale)
+                        btn:ClearAllPoints()
+                        btn:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", anchorX, centerY)
+                        btn._lastX, btn._lastY, btn._lastScale = anchorX, centerY, scale
+                    end
+                    if not btn:IsShown() then
+                        btn:Show()
+                    end
                 end
-            end
         else
             -- Quest block not visible; hide button
             btn:Hide()
@@ -1286,7 +1333,10 @@ function QTB:RegisterEvents()
             QTB:CancelRefresh()
             return
         end
-        if not QTB.enabled then QTB:InvalidateCache(); return end
+        if not QTB.enabled or (QR.db and QR.db.questButtonMode == "off") then
+            QTB:InvalidateCache()
+            return
+        end
         if (event == "SPELL_UPDATE_COOLDOWN" or event == "BAG_UPDATE_COOLDOWN")
             and not UpdateCooldownState() then return end
 
@@ -1343,6 +1393,51 @@ function QTB:SetEnabled(enable)
     else
         self:RefreshButtons()
     end
+end
+
+--- Add native "Route" button to World Map Quest Details header back frame.
+function QTB:InstallQuestLogDetailButton()
+    if self.detailRouteButton then return self.detailRouteButton end
+    local qmf = _G.QuestMapFrame
+    local backFrame = qmf and qmf.DetailsFrame and qmf.DetailsFrame.BackFrame
+    if not backFrame then return nil end
+
+    local btn = CreateFrame("Button", "QRQuestDetailRouteButton", backFrame, "UIPanelButtonTemplate")
+    btn:SetSize(74, 22)
+    btn:SetPoint("RIGHT", backFrame, "RIGHT", -4, 0)
+    btn:SetText(QR.L["QUEST_DETAIL_ROUTE"] or "Route")
+    btn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+        GameTooltip:SetText(QR.L["QUEST_DETAIL_ROUTE"] or "Route", 1, 0.82, 0)
+        GameTooltip:AddLine(QR.L["QUEST_BTN_RIGHT_CLICK_TT"] or "Find fastest route to this quest", 0.85, 0.85, 0.85, true)
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", GameTooltip_Hide)
+    btn:SetScript("OnClick", function()
+        if QR.PlayUISound and SOUNDKIT then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+        local getDetailID = _G.QuestMapFrame_GetDetailQuestID
+        local questID = (type(getDetailID) == "function" and getDetailID())
+            or (qmf.DetailsFrame and qmf.DetailsFrame.questID)
+        if IsPublicPositiveID(questID) and QR.Catalog and QR.Catalog.RouteToQuest then
+            QR.Catalog:RouteToQuest(questID, "target")
+        end
+    end)
+    if backFrame.HookScript then
+        backFrame:HookScript("OnShow", function()
+            local mode = QR.db and QR.db.questButtonMode or "supertracked"
+            btn:SetShown(mode ~= "off")
+        end)
+    end
+    self.detailRouteButton = btn
+    return btn
+end
+
+function QTB:Refresh()
+    if self.detailRouteButton then
+        local mode = QR.db and QR.db.questButtonMode or "supertracked"
+        self.detailRouteButton:SetShown(mode ~= "off")
+    end
+    return self:RefreshButtons()
 end
 
 --- Get the pool size

@@ -28,7 +28,7 @@ local POIRouting = QR.POIRouting
 -- @param closes number|nil `MainFrame.closeCount` when the player asked, for a
 --   caller that searched for the destination across frames before calling here.
 --   Without it the count is taken now.
-function POIRouting:RouteToMapPosition(mapID, x, y, closes)
+function POIRouting:RouteToMapPosition(mapID, x, y, closes, precomputedResult, customTitle, waypointSource)
     mapID, x, y = QR.PathCalculator:ResolveMapPosition(mapID, x, y)
     if not mapID then
         QR:Debug("POIRouting: invalid arguments")
@@ -41,11 +41,14 @@ function POIRouting:RouteToMapPosition(mapID, x, y, closes)
 
     -- Get zone name for display
     local L = QR.L
-    local zoneName = string_format((L and L["UNKNOWN"] or "Unknown") .. " (%d)", mapID)
-    if C_Map and C_Map.GetMapInfo then
-        local info = C_Map.GetMapInfo(mapID)
-        if info and info.name then
-            zoneName = info.name
+    local zoneName = customTitle
+    if not zoneName or zoneName == "" then
+        zoneName = string_format((L and L["UNKNOWN"] or "Unknown") .. " (%d)", mapID)
+        if C_Map and C_Map.GetMapInfo then
+            local info = C_Map.GetMapInfo(mapID)
+            if info and info.name then
+                zoneName = info.name
+            end
         end
     end
 
@@ -79,6 +82,15 @@ function POIRouting:RouteToMapPosition(mapID, x, y, closes)
     -- everything that needs its result happens in the callback. A raised error
     -- inside the search is caught by the driver and arrives here as a failure.
     if closes == nil then closes = QR.MainFrame and QR.MainFrame.closeCount end
+    if precomputedResult then
+        precomputedResult.waypoint = { mapID = mapID, x = x, y = y, title = zoneName }
+        precomputedResult.waypointSource = waypointSource or "service"
+        if QR.UI then
+            QR.UI._pendingPOIRoute = precomputedResult
+            QR.UI:Show("poi-routing")
+        end
+        return
+    end
     QR.PathCalculator:CalculatePathAsync(mapID, x, y, zoneName, function(result, failure)
         -- No route is an answer, not an error: the panel names the reason.
         -- A search that raised has already been logged by the driver.
@@ -100,7 +112,7 @@ function POIRouting:RouteToMapPosition(mapID, x, y, closes)
             QR.UI._pendingPOIRoute = nil
             if result then
                 result.waypoint = { mapID = mapID, x = x, y = y, title = zoneName }
-                result.waypointSource = "map_click"
+                result.waypointSource = waypointSource or "map_click"
                 QR.UI._pendingPOIRoute = result
             end
             QR.UI:Show("poi-routing")
@@ -112,7 +124,7 @@ end
 -- World Map Hook
 -------------------------------------------------------------------------------
 
---- Register Ctrl+Right-click handler on the WorldMapFrame
+--- Register configurable modifier+Right-click handler on the WorldMapFrame
 -- Uses HookScript to avoid overriding existing handlers
 function POIRouting:RegisterMapHook()
     if self.hookRegistered then
@@ -151,8 +163,22 @@ function POIRouting:RegisterMapHook()
     end
 end
 
+local function IsMapClickModifierMatch()
+    local mod = QR.db and QR.db.mapClickModifier or "off"
+    if mod == "off" then
+        return false
+    elseif mod == "shift-right" then
+        return IsShiftKeyDown and IsShiftKeyDown() or false
+    elseif mod == "alt-right" then
+        return IsAltKeyDown and IsAltKeyDown() or false
+    elseif mod == "ctrl-right" then
+        return IsControlKeyDown and IsControlKeyDown() or false
+    end
+    return false
+end
+
 --- Handle mouse click on the World Map
--- Only triggers on Ctrl+Right-click to avoid interfering with normal map usage
+-- Respects QR.db.mapClickModifier ("off", "shift-right", "alt-right", "ctrl-right")
 -- @param frame Frame The WorldMapFrame
 -- @param button string The mouse button ("LeftButton", "RightButton", etc.)
 function POIRouting:OnMapClick(frame, button)
@@ -160,8 +186,7 @@ function POIRouting:OnMapClick(frame, button)
         return
     end
 
-    -- Require Ctrl modifier to avoid interfering with normal right-click behavior
-    if not (IsControlKeyDown and IsControlKeyDown()) then
+    if not IsMapClickModifierMatch() then
         return
     end
 
@@ -203,9 +228,9 @@ end
 -- Dungeon Entrance Pin Hook
 -------------------------------------------------------------------------------
 
---- Hook dungeon entrance map pins for Ctrl+Right-click routing
+--- Hook dungeon entrance map pins for configurable modifier+Right-click routing
 -- DungeonEntrancePinMixin is Blizzard's pin template for dungeon entrances
--- on the world map. We post-hook OnMouseClickAction to intercept Ctrl+Right-click.
+-- on the world map. We post-hook OnMouseClickAction to intercept modifier+Right-click.
 function POIRouting:RegisterDungeonPinHook()
     if not WorldMapFrame then return end
 
@@ -213,13 +238,13 @@ function POIRouting:RegisterDungeonPinHook()
         if DungeonEntrancePinMixin and DungeonEntrancePinMixin.OnMouseClickAction then
             hooksecurefunc(DungeonEntrancePinMixin, "OnMouseClickAction", function(pin, button)
                 if button ~= "RightButton" then return end
-                if not (IsControlKeyDown and IsControlKeyDown()) then return end
-                if not pin.journalInstanceID then return end
+                if not IsMapClickModifierMatch() then return end
+                if not pin or not QR.IsPublicPositiveInt(pin.journalInstanceID) then return end
 
                 if QR.DungeonData then
                     local inst = QR.DungeonData:GetInstance(pin.journalInstanceID)
                     if inst and inst.zoneMapID and inst.x and inst.y then
-                        POIRouting:RouteToMapPosition(inst.zoneMapID, inst.x, inst.y)
+                        POIRouting:RouteToMapPosition(inst.zoneMapID, inst.x, inst.y, nil, nil, inst.name)
                     end
                 end
             end)

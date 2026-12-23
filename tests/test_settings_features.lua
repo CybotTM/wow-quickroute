@@ -14,6 +14,11 @@ end
 
 local function resetState()
     MockWoW:Reset()
+    if QR.RouteTracker then QR.RouteTracker.isShowing = false end
+    if QR.MainFrame then
+        QR.MainFrame.isShowing = false
+        if QR.MainFrame.frame then QR.MainFrame.frame:Hide() end
+    end
     MockWoW.config.hasUserWaypoint = false
     MockWoW.config.superTrackedQuestID = 0
     _G.TomTom = nil

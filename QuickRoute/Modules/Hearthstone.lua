@@ -277,10 +277,19 @@ function Hearthstone:Initialize()
         if data.isDynamic and data.destination == "Bound Location" then self.hearthSpells[spellID] = true end
     end
     local frame = CreateFrame("Frame")
-    for _, event in pairs({ "HEARTHSTONE_BOUND", "GET_ITEM_INFO_RECEIVED", "UNIT_SPELLCAST_START",
-        "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
+    for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
+        "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED" }) do
+        if frame.RegisterUnitEvent then
+            pcall(frame.RegisterUnitEvent, frame, event, "player")
+        else
+            pcall(frame.RegisterEvent, frame, event)
+        end
+    end
+    for _, event in ipairs({ "HEARTHSTONE_BOUND", "GET_ITEM_INFO_RECEIVED",
         "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED", "PLAYER_ENTERING_WORLD",
-        "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA" }) do frame:RegisterEvent(event) end
+        "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA" }) do
+        pcall(frame.RegisterEvent, frame, event)
+    end
     frame:SetScript("OnEvent", function(_, ...) self:OnEvent(...) end)
     self.frame = frame
 end

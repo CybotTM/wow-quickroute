@@ -37,11 +37,13 @@ The distribution listing text lives in [docs/CURSEFORGE-LISTING.md](docs/CURSEFO
 - **Flight Paths:** Flight masters you have discovered are part of the route graph
 - **TomTom Integration:** Automatically detects TomTom waypoints
 - **Auto-Destination:** Automatically routes to super-tracked quests/waypoints
-- **World Map Teleport Button:** One-click teleport button on the world map
-- **Quest Tracker Buttons:** Teleport buttons next to tracked quests
-- **Destination Grouping:** Group teleports by destination in the teleport panel
-- **POI Click Routing:** Ctrl+Right-click on the world map to route to any location
-- **Configurable Settings:** Max cooldown filter, loading screen time, window scale
+- **World Map Teleport Button & Flyout:** Circular 32×32 button on the world map opening a Top-5 nearby teleports & zone-route flyout (`Right-click` toggles QuickRoute)
+- **Quest Tracker Buttons:** Teleport buttons next to tracked quests (default: super-tracked quest only; configurable to All or Off)
+- **Destination Grouping:** Group teleports by destination in the standalone Teleport Atlas (`Tiles`, `Table`, and `Journal` views, Favorites, Hero's Path filter, and Pin toggle)
+- **POI Click Routing:** Optional modifier+Right-click on the world map to route to any location (default: `Off`; opt-in `Shift`, `Alt`, or `Ctrl` + Right-click in Settings)
+- **Native Context Menus:** Right-click Blizzard Quest Tracker, Quest Log, Party/Raid units, and Premade Group entries to route with QuickRoute (configurable in Settings)
+- **Keybindings:** Bindable actions under QuickRoute in WoW Key Bindings (Open Wayfinder, Toggle Teleport Atlas, Toggle Live Travel Strip, Use/Advance Next Route Step)
+- **Configurable Settings:** Default route display (Live Travel Strip / Route Details Drawer), max cooldown filter, loading screen time, window scale, and per-integration Blizzard UI toggles
 - **Multi-Destination Trips:** Paste up to 20 waypoints or import active TomTom points; optimize the entire estimated visit order or follow input order; resume saved trips after login
 - **Currency Vendors:** Search the included retail vendor catalogue, the Trading Posts (for Trader's Tender) and your character’s merchant observations for a selected currency. Clicking a currency in the character window's Currency tab adds **QuickRoute to vendor** to its options popup when a vendor that accepts it is known (when none is known, **QuickRoute to seller** routes to a merchant you have seen selling the currency, or to an NPC QuickRoute lists for it, such as Orin Straylight for the Nebulous Voidcore); for a Shard of Dundun it reads **QuickRoute to Abundance** and routes to the place of abundance that is active now
 - **Quest Discovery:** Search thousands of attributed quest-giver and NPC locations; use live client coordinates for objectives and turn-ins
@@ -50,7 +52,7 @@ The distribution listing text lives in [docs/CURSEFORGE-LISTING.md](docs/CURSEFO
 - **Access Checks:** Known quest, level, class, faction, reputation and other requirements gate sourced travel connections
 - **Automatic Hearth Destination:** Recognize known inns from the client's localized bind name, even before the first use. Morgenluft defaults to its current Midnight version. Observed bindings always take precedence over catalogue approximations and defaults.
 - **Acquisition Help:** Click a missing teleport item for its ATT details, or open QuickRoute's source help with requirements and a route when a source position is known
-- **Refuse a Step:** A step you cannot use gets a "Cannot use" button. QuickRoute keeps the destination, drops that connection for this route and looks for another way; right-clicking Refresh takes your refusals back
+- **Refuse a Step:** A step you cannot use gets an **x** button (tooltip: "Cannot use"). QuickRoute keeps the destination, drops that connection for this route and looks for another way; right-clicking Refresh takes your refusals back
 - **Says Why It Failed:** A route that cannot be produced names its reason — position not available yet, something this character does not have, a refused step, or no known connection — because those need different responses from you
 - **Bounded Search:** A route for the route panel, a map click, the waypoint command, a dungeon group offer, or another addon through `QuickRouteAPI` is searched in budgeted slices across frames instead of holding the client. Requests from different sources queue rather than cancel each other; a new request from the same source — a second map click, a second request from an addon under the same `owner` — replaces the earlier one. Requests from other addons, and requests without an `owner`, are not replaced. A trip comparison and the quest-tracker buttons start one calculation per frame, which bounds how many run at once rather than what one of them costs. Finding the nearest auction house, bank, void storage or crafting table, or the nearest giver of a quest, still calculates a route for every candidate within the same frame; the currency-vendor search tries one candidate per frame
 - **Dungeon Group Offer:** Accepting a group invitation offers the way to that dungeon's entrance, and suspends the trip you were on rather than replacing it
@@ -100,43 +102,41 @@ An addon manager keeps QuickRoute current on its own, which matters here: the ad
 ## Usage
 
 ### Slash Commands
-- `/qr` or `/quickroute` - Toggle the route window
-- `/qr show` - Show the route window
-- `/qr hide` - Hide the route window
-- `/qr settings` - Open settings panel
+- `/qr` or `/quickroute` - Toggle QuickRoute (Live Travel Strip or Route Details Drawer)
+- `/qr to [place]` - Open Wayfinder destination search (or route directly to `<place>`)
+- `/qr atlas` / `/qr tp` / `/qr teleports` - Toggle the standalone Teleport Atlas
+- `/qr compact` / `/qr strip` - Switch to the Live Travel Strip
+- `/qr window` / `/qr drawer` - Switch to the parchment Route Details Drawer
+- `/qr show` / `/qr hide` - Show or hide the route view
+- `/qr settings` / `/qr options` / `/qr config` - Open settings panel
 - `/qr minimap` - Toggle minimap button
-- `/qr debug` - Toggle debug mode
-- `/qr priority mappin|quest|tomtom` - Set the waypoint source priority
-- `/qr autowaypoint` - Toggle the automatic waypoint for the first step
 - `/qr ah` / `/qr bank` / `/qr void` / `/qr craft` - Route to the nearest auction house, bank, void storage or crafting table
 - `/qr currency <ID or exact localized name>` - Route to the fastest known vendor accepting that currency
 - `/qr quest <questID> [target|giver]` - Route to the live quest target/turn-in or a known quest giver
-- `/qr phases` - Inspect detected phases and set session assumptions when the client cannot report a phase
-- `/qr multi` or `/qrmulti` - Open the trip planner; paste `/way #mapID x y` lines with coordinates from 0 to 100. A line such as `50,57 56 Treasure`, where the comma can be a decimal mark or the separator between the two values, shows both readings; pick one before the trip starts
+- `/qr phases` - Inspect detected phases and set session assumptions (or route to Zidormi)
+- `/qr multi` or `/qrmulti` - Open the trip planner; paste `/way #mapID x y` lines with coordinates from 0 to 100
 - `/qrmulti tomtom` / `/qrmulti next` / `/qrmulti clear` - Import active TomTom destinations, mark a stop reached, or clear the trip
-- `/qrhelp` - Show all commands
-- `/qrwp` - Calculate path to current waypoint
-- `/qrverifymap [mapID]` - Report what the client and the addon each say about a map
-- `/qrpath <mapID> <x> <y>` - Calculate path to coordinates
-- `/qrteleports` - Toggle teleport panel
-- `/qrdungeons` - Toggle the dungeon and raid picker
-- `/qrinv` - Show available teleports
+- `/qrhelp` - Show user-facing commands
+- `/qr dev` - Show developer & diagnostic tools (`/qr debug`, `/qr priority`, `/qr autowaypoint`, `/qrdiag`, `/qrdata`, `/qrsurvey`, `/qrwp`, `/qrpath`, `/qrverifymap`, `/qrdebug`, `/qrscreenshot [all|route|teleport|search|settings]`, `/qrextract`, `/qrscan`, `/qrgraph`, `/qrzone`, `/qrdebugpath`, `/qrtest graph`)
+- `/qrinv` - Toggle Teleport Atlas
 - `/qrcd` - Show teleport cooldowns
-- `/qrdebug` - Show waypoint detection info (`/qrdebug copy` yields markdown for bug reports)
-- `/qrscreenshot` - Take UI screenshots (`all`, `route`, `teleport`, `search`, `mini`)
-- `/qrextract` - Extract data for development (`zones`, `quests`, `portals`, `continent`)
+- `/qrdungeons` - Open Wayfinder on the Dungeons & Raids tab
 
-Development commands, not part of the supported surface: `/qrscan`, `/qrgraph`,
-`/qrzone`, `/qrdebugpath`, `/qrtest graph`.
+### Keybindings
+Configure under **Options → Keybindings → QuickRoute**:
+- **Use / Advance Next Route Step** — Casts the current teleport step (with `[nocombat]` safety) or sets the waypoint for walk/portal steps
+- **Open Wayfinder** — Toggle the 4-tab spotlight destination search
+- **Toggle Teleport Atlas** — Toggle the standalone War Table Teleport Atlas
+- **Toggle Live Travel Strip** — Toggle the compact Live Travel Strip HUD
 
 ### How to Use
-1. Set a waypoint on your map (right-click) or use TomTom
-2. Type `/qr` to open the route window
-3. Follow the step-by-step instructions in the route window
+1. Set a waypoint on your map, track a quest, or open **Wayfinder** (`/qr to`)
+2. Press `/qr` to show the **Live Travel Strip** (default compact HUD beside the objective tracker) or switch to the parchment **Route Details Drawer**
+3. Follow the step-by-step instructions with one-click action buttons
 
-The route list reads as a travel plan: a timeline with one node per step, a header for each continent the route crosses, the current step marked **Now**, and a column on the right with the travel time and labelled buttons for the current step (**Use**, **Set waypoint**, **Step not possible**). The **?** button opens a help overlay that numbers and explains each control; it also opens by itself the first time the route window is shown. **Compact** in the toolbar switches to a small tracker beside the minimap that lists the current step with its action and the steps ahead by continent; its **Window** button switches back, and route requests open whichever view you used last. The window and the tracker remember their positions separately. The route toolbar holds the destination search, **Refresh** and **More**; **More** opens **Multi-route**, **Currency vendors**, **Zone phases** and the two debug copies. Currency results combine the included catalogue with your observed merchants and filter known access requirements. Search accepts NPC/quest names or IDs. Reference quest coordinates are labeled separately from live quest objectives and turn-ins.
+The **Live Travel Strip** shows the current step with its action button, a one-line preview of the next step (`-> next (+N)`), and conditional banners for Multi-Stop trips, Zidormi past timelines, or active detours. Its expand icon opens the parchment **Route Details Drawer**, which has a clickable Wayfinder header bar, a Hero Card with estimated time and primary actions (**Use**, **Set Pin**, **x** to refuse a step), and the full scrollable step timeline grouped by continent. The utility bar holds **Refresh**, **Compact**/**Strip**, and **More** (Wayfinder, Teleport Atlas, Multi-route, Currency vendors, Zone phases, and debug copies). Both the strip and the drawer remember their screen positions independently.
 
-In the Teleports tab, **left-click a missing item** to open its source details in ALL THE THINGS (ATT). If ATT is unavailable, QuickRoute opens its own help. **Right-click**, or use **How to obtain** in list view, to open QuickRoute's help directly. It combines available requirements with a short ATT source preview, a copyable Wowhead link and a route button for known source positions. Unknown positions remain explicit. Account-wide toy ownership does not make that toy usable by every race, class or profession.
+In the standalone **Teleport Atlas** (`/qr atlas` or `/qr tp`), switch between **Tiles**, **Table**, and **Journal** views, filter by **Owned**, **Uncollected**, or **All**, use live search, mark **Favorites** (right-click any owned teleport), filter **Hero's Path** spells, or **Pin** the window open after casting. **Left-click a missing item** to open its source details in ALL THE THINGS (ATT), or QuickRoute's acquisition help if ATT is unavailable. **Right-click**, or click **How to obtain** in Table view, to open QuickRoute's help directly (requirements, ATT preview, copyable Wowhead link, and a route button when a source position is known). Account-wide toy ownership does not make that toy usable by every race, class or profession.
 
 Trips support up to 20 stops and persist per character. Up to ten stops use an exact shortest-order solver for the estimated reusable-route matrix; larger lists use a bounded optimization heuristic. The matrix keeps a teleport whose catalogue record states a cooldown of zero, because that one is available for every leg; a teleport with a cooldown, or with none recorded, stays out of it. The matrix uses the phase/access state available during comparison. Each executable leg is recalculated from your actual position and available teleports. Confirm a reached stop to continue. Random landings are not presented as exact teleport destinations.
 

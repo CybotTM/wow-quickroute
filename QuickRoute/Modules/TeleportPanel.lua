@@ -3,13 +3,16 @@
 local ADDON_NAME, QR = ...
 
 -- Cache frequently-used globals for performance
-local pairs, ipairs, type, tostring = pairs, ipairs, type, tostring
+local pairs, ipairs, type, tostring, pcall = pairs, ipairs, type, tostring, pcall
 local math_max = math.max
 local math_min = math.min
 local string_format = string.format
 local table_insert, table_sort, table_concat = table.insert, table.sort, table.concat
 local math_floor = math.floor
+local math_ceil = math.ceil
 local CreateFrame = CreateFrame
+local BackdropTemplateMixin = _G.BackdropTemplateMixin
+local C_Timer = _G.C_Timer
 local GetTime = GetTime
 local InCombatLockdown = InCombatLockdown
 
@@ -18,6 +21,7 @@ local InCombatLockdown = InCombatLockdown
 -------------------------------------------------------------------------------
 QR.TeleportPanel = {
     frame = nil,
+    atlasFrame = nil,
     isShowing = false,
     teleportRows = {},
     headerRows = {},  -- Pool-separate: zone group header frames
@@ -27,9 +31,15 @@ QR.TeleportPanel = {
     cardPool = {},   -- Pool of reusable group cards
     cards = {},      -- Cards currently on screen
     iconFrames = {}, -- Active icon frames (parallel to teleportRows for grid mode)
+    journalPanels = {},
+    journalPanelPool = {},
     currentFilter = "All",
+    atlasView = "tiles",
+    searchQuery = "",
+    favoritesOnly = false,
+    heroPathOnly = false,
     sortedTeleports = {},
-    groupByDestination = false,
+    groupByDestination = true,
     -- Throttle tracking
     lastRefreshClickTime = 0,
     -- State tracking
@@ -40,6 +50,8 @@ QR.TeleportPanel = {
 local bagScanCache = {}
 local bagScanCacheTime = 0
 local BAG_CACHE_TTL = 5  -- seconds
+local bannerTilesCache = {}
+local searchDebounceTimer = nil
 
 -- Hidden container for recycled frames (avoids SetParent(nil) taint)
 local recycleContainer = CreateFrame("Frame")
@@ -110,11 +122,15 @@ end
 local C = QR.Colors
 
 -- Constants
-local PANEL_MIN_WIDTH = 500
-local PANEL_HEIGHT = 500
+local PANEL_MIN_WIDTH = 640
+local ATLAS_WIDTH = 740
+local ATLAS_HEIGHT = 480
 local ROW_HEIGHT = 36
 local ICON_SIZE = 32
 local PADDING = 10
+
+local PARCHMENT_INK = "|cFF1F1912"
+local PARCHMENT_SUB = "|cFF5C4D3B"
 
 -- Grid icon constants (grouped mode)
 -- Cards, for the grouped view.
@@ -273,6 +289,7 @@ local function InitializeStatusText()
     STATUS.UNAVAILABLE.text = L["STATUS_UNAVAILABLE"]
     STATUS.MISSING.text = L["STATUS_MISSING"]
     STATUS.NA.text = L["STATUS_NA"]
+    STATUS.ZONE.text = L["STATUS_ZONE"]
 end
 
 local function InitializeFilters()
@@ -454,19 +471,54 @@ function TeleportPanel:CollectAllTeleports()
         end
     end
 
+    -- Collect from DungeonTeleportSpells (Hero's Path M+ teleports)
+    for id, data in pairs(QR.DungeonTeleportSpells or {}) do
+        if not seen[id] then
+            seen[id] = true
+            local spellInfo = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
+            local destName = data.destination or (spellInfo and spellInfo.name) or ("Spell " .. tostring(id))
+            local heroData = setmetatable({
+                name = (spellInfo and spellInfo.name) or destName,
+                destination = destName,
+                type = QR.TeleportTypes and QR.TeleportTypes.SPELL or "spell",
+            }, { __index = data })
+            local status, cooldownRemaining = GetTeleportStatus(id, heroData, true)
+            table_insert(teleports, {
+                id = id,
+                data = heroData,
+                isSpell = true,
+                isHeroPath = true,
+                status = status,
+                cooldownRemaining = cooldownRemaining,
+                filterCategory = "Spells",
+            })
+        end
+    end
+
     return teleports
 end
 
---- Sort teleports by status (READY > ON_CD > MISSING > N/A), then by name
+local function IsFavorite(id)
+    return QR.db and QR.db.atlasFavorites and QR.db.atlasFavorites[id] == true
+end
+
+function TeleportPanel:ToggleFavorite(id)
+    if not (QR.db and id) then return end
+    QR.db.atlasFavorites = QR.db.atlasFavorites or {}
+    QR.db.atlasFavorites[id] = not QR.db.atlasFavorites[id] or nil
+    self:RefreshList()
+end
+
+--- Sort teleports by favorite first, then status (READY > ON_CD > MISSING > N/A), then name
 -- @param teleports table Array of teleport entries
 -- @return table Sorted array
 function TeleportPanel:SortTeleports(teleports)
     table_sort(teleports, function(a, b)
-        -- First sort by status sort order
+        local favA, favB = IsFavorite(a.id), IsFavorite(b.id)
+        if favA ~= favB then return favA end
         if a.status.sortOrder ~= b.status.sortOrder then
             return a.status.sortOrder < b.status.sortOrder
         end
-        -- Then by name
         local nameA = a.data.name or ""
         local nameB = b.data.name or ""
         return nameA < nameB
@@ -637,17 +689,23 @@ function TeleportPanel:GetIconFrame()
         tex:SetAllPoints()
         icon.iconTexture = tex
 
-        local border = icon:CreateTexture(nil, "OVERLAY")
+        local border = icon:CreateTexture(nil, "BACKGROUND")
         border:SetPoint("TOPLEFT", -1, 1)
         border:SetPoint("BOTTOMRIGHT", 1, -1)
         border:SetColorTexture(0.4, 0.4, 0.4, 0.8)
-        border:SetDrawLayer("OVERLAY", -1)
+        border:SetDrawLayer("BACKGROUND", -1)
         icon.border = border
 
         local cdText = icon:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         cdText:SetPoint("BOTTOM", icon, "BOTTOM", 0, 2)
         cdText:SetTextColor(1, 1, 1)
         icon.cooldownText = cdText
+
+        local favStar = icon:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        favStar:SetPoint("TOPRIGHT", icon, "TOPRIGHT", -1, 0)
+        favStar:SetText("|cFFFFD100*|r")
+        favStar:Hide()
+        icon.favStar = favStar
     end
     return icon
 end
@@ -670,6 +728,7 @@ function TeleportPanel:ReleaseIconFrame(icon)
     icon:SetScript("OnLeave", nil)
     icon:SetScript("OnMouseUp", nil)
     if icon.helpBadge then icon.helpBadge:Hide() end
+    if icon.favStar then icon.favStar:Hide() end
     if icon.unavailableBadge then icon.unavailableBadge:Hide() end
 
     -- Reset textures
@@ -711,80 +770,249 @@ end
 --- Create teleport panel content inside a parent content frame (from MainFrame).
 -- @param parentFrame Frame The content frame to parent all elements to
 -- @return Frame The parent frame (with panel elements attached)
+local function SyncAtlasFilterToLegacy(avail)
+    TeleportPanel.availabilityFilter = avail
+    if QR.db then
+        if avail == "owned" or avail == "uncollected" or avail == "all" then
+            QR.db.atlasFilter = avail
+            if QR.AtlasFilterToLegacy then
+                QR.db.availabilityFilter = QR.AtlasFilterToLegacy(avail)
+            else
+                QR.db.availabilityFilter = avail
+            end
+        else
+            QR.db.availabilityFilter = avail
+            if QR.LegacyFilterToAtlas then
+                QR.db.atlasFilter = QR.LegacyFilterToAtlas(avail)
+            end
+        end
+    end
+end
+
+local function SyncAtlasView(view)
+    TeleportPanel.atlasView = view
+    TeleportPanel.groupByDestination = (view == "tiles")
+    if QR.db then
+        QR.db.atlasView = view
+        QR.db.miniPanelView = view
+        QR.db.groupByDestination = TeleportPanel.groupByDestination
+    end
+end
+
+local function SetPillStyle(btn, active)
+    if not btn or not btn.bg then return end
+    if active then
+        btn.bg:SetColorTexture(0.72, 0.56, 0.18, 0.96)
+        if btn.SetBackdropBorderColor then
+            btn:SetBackdropBorderColor(0.95, 0.80, 0.35, 1.0)
+        end
+    else
+        btn.bg:SetColorTexture(0.11, 0.09, 0.08, 0.92)
+        if btn.SetBackdropBorderColor then
+            btn:SetBackdropBorderColor(0.48, 0.40, 0.25, 0.80)
+        end
+    end
+    if btn.label then
+        if active then
+            btn.label:SetTextColor(0.10, 0.08, 0.05, 1)
+        else
+            btn.label:SetTextColor(0.90, 0.88, 0.82, 1)
+        end
+    end
+end
+
+local function UpdateAtlasPills(frame)
+    if frame.viewPills then
+        for _, p in ipairs(frame.viewPills) do
+            SetPillStyle(p, TeleportPanel.atlasView == p._val)
+        end
+    end
+    if frame.filterPills then
+        for _, p in ipairs(frame.filterPills) do
+            SetPillStyle(p, TeleportPanel.availabilityFilter == p._val)
+        end
+    end
+    if frame.pinBtn then
+        SetPillStyle(frame.pinBtn, QR.db and QR.db.atlasPinned == true)
+    end
+    if frame.favBtn then
+        SetPillStyle(frame.favBtn, TeleportPanel.favoritesOnly == true)
+    end
+    if frame.heroBtn then
+        SetPillStyle(frame.heroBtn, TeleportPanel.heroPathOnly == true)
+    end
+end
+
+function TeleportPanel:SetView(view)
+    SyncAtlasView(view or "tiles")
+    if self.frame then UpdateAtlasPills(self.frame) end
+    self:RefreshList()
+end
+
+local function MakePill(parent, minW, h, text, onClick)
+    local template = BackdropTemplateMixin and "BackdropTemplate" or nil
+    local btn = CreateFrame("Button", nil, parent, template)
+    if btn.SetBackdrop then
+        btn:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+            insets = { left = 1, right = 1, top = 1, bottom = 1 },
+        })
+        btn:SetBackdropColor(0, 0, 0, 0)
+        btn:SetBackdropBorderColor(0.48, 0.40, 0.25, 0.80)
+    end
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetPoint("TOPLEFT", 1, -1)
+    bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    bg:SetColorTexture(0.11, 0.09, 0.08, 0.92)
+    local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.14)
+    local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fs:SetPoint("CENTER")
+    fs:SetWordWrap(false)
+    fs:SetText(text)
+    local plain = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local _, charCount = plain:gsub("[^\128-\191]", "")
+    local textW = (fs.GetStringWidth and fs:GetStringWidth()) or 0
+    local estW = charCount * 6.8
+    local finalW = math_max(minW or 44, math_ceil(math_max(textW > 0 and textW or 0, estW)) + 16)
+    btn:SetSize(finalW, h)
+    btn.bg = bg
+    btn.label = fs
+    btn:SetScript("OnClick", onClick)
+    return btn
+end
+
+--- Build the standalone 740x480 Wooden War Table frame for Teleport Atlas.
+function TeleportPanel:CreateFrame()
+    if self.atlasFrame then return self.atlasFrame end
+    L = QR.L or {}
+    local atlasFrame
+    if QR.Chrome and QR.Chrome.CreateWarTableFrame then
+        atlasFrame = QR.Chrome.CreateWarTableFrame({
+            name = "QuickRouteTeleportAtlas",
+            width = ATLAS_WIDTH,
+            height = ATLAS_HEIGHT,
+            title = L["TAB_TELEPORTS"] or "Teleport Atlas",
+            saveKey = "teleportAtlas",
+            frameStrata = "HIGH",
+        })
+    else
+        local tmpl = BackdropTemplateMixin and "BackdropTemplate" or nil
+        atlasFrame = CreateFrame("Frame", "QuickRouteTeleportAtlas", _G.UIParent, tmpl)
+        atlasFrame:SetSize(ATLAS_WIDTH, ATLAS_HEIGHT)
+        atlasFrame:SetPoint("CENTER")
+        atlasFrame:SetFrameStrata("HIGH")
+        atlasFrame:Hide()
+    end
+
+    atlasFrame:HookScript("OnHide", function()
+        TeleportPanel.isShowing = false
+        if searchDebounceTimer then
+            searchDebounceTimer:Cancel()
+            searchDebounceTimer = nil
+        end
+        TeleportPanel:ClearRows()
+    end)
+
+    self.atlasFrame = atlasFrame
+    self:CreateContent(atlasFrame.Content or atlasFrame)
+    return atlasFrame
+end
+
 function TeleportPanel:CreateContent(parentFrame)
     if self.frame then
         return self.frame
     end
 
     local frame = parentFrame
+    L = QR.L or {}
 
-    -- Row 1 (top): Filter dropdown (left) + Refresh (right)
-    self.availabilityFilter = QR.db and QR.db.availabilityFilter or "all"
-    self.groupByDestination = QR.db and QR.db.groupByDestination or false
+    local savedAtlasFilter = QR.db and QR.db.atlasFilter
+    local initialAvail = savedAtlasFilter
+        or (QR.db and QR.db.availabilityFilter and QR.LegacyFilterToAtlas and QR.LegacyFilterToAtlas(QR.db.availabilityFilter))
+        or "owned"
+    self.availabilityFilter = initialAvail
+    self.atlasView = (QR.db and QR.db.atlasView) or "tiles"
+    self.groupByDestination = (self.atlasView == "tiles")
 
-    -- Filter dropdown (replaces availability button + group-by checkbox)
-    local filterDropdown = CreateFrame("DropdownButton", "QRTeleportFilterDropdown", frame, "WowStyle1DropdownTemplate")
-    filterDropdown:SetPoint("TOPLEFT", PADDING + 5, -4)
-    filterDropdown:SetDefaultText(L["FILTER_OPTIONS"] or "Filter Options")
-    filterDropdown:SetupMenu(function(_, rootDescription)
-        -- Availability section
-        rootDescription:CreateTitle(L["FILTER"] or "Filter:")
-        rootDescription:CreateRadio(
-            L["AVAIL_ALL"],
-            function() return TeleportPanel.availabilityFilter == "all" end,
-            function()
-                TeleportPanel.availabilityFilter = "all"
-                if QR.db then QR.db.availabilityFilter = "all" end
-                TeleportPanel:RefreshList()
-            end
-        )
-        rootDescription:CreateRadio(
-            L["AVAIL_USABLE"],
-            function() return TeleportPanel.availabilityFilter == "usable" end,
-            function()
-                TeleportPanel.availabilityFilter = "usable"
-                if QR.db then QR.db.availabilityFilter = "usable" end
-                TeleportPanel:RefreshList()
-            end
-        )
-        rootDescription:CreateRadio(
-            L["AVAIL_OBTAINABLE"],
-            function() return TeleportPanel.availabilityFilter == "obtainable" end,
-            function()
-                TeleportPanel.availabilityFilter = "obtainable"
-                if QR.db then QR.db.availabilityFilter = "obtainable" end
-                TeleportPanel:RefreshList()
-            end
-        )
+    -- Compatibility dropdown reference for external callers/tests (guarded for Forever/Classic)
+    local okDd, filterDropdown = pcall(CreateFrame, "DropdownButton", "QRTeleportFilterDropdown", frame, "WowStyle1DropdownTemplate")
+    if okDd and filterDropdown then
+        filterDropdown:Hide()
+        if filterDropdown.SetupMenu then
+            filterDropdown:SetupMenu(function(_, rootDescription)
+                rootDescription:CreateTitle(L["FILTER"] or "Filter:")
+                rootDescription:CreateRadio(L["AVAIL_ALL"],
+                    function() return TeleportPanel.availabilityFilter == "all" end,
+                    function() SyncAtlasFilterToLegacy("all"); UpdateAtlasPills(frame); TeleportPanel:RefreshList() end)
+                rootDescription:CreateRadio(L["AVAIL_USABLE"],
+                    function() return TeleportPanel.availabilityFilter == "owned" or TeleportPanel.availabilityFilter == "usable" end,
+                    function() SyncAtlasFilterToLegacy("owned"); UpdateAtlasPills(frame); TeleportPanel:RefreshList() end)
+                rootDescription:CreateRadio(L["AVAIL_OBTAINABLE"],
+                    function() return TeleportPanel.availabilityFilter == "uncollected" or TeleportPanel.availabilityFilter == "obtainable" end,
+                    function() SyncAtlasFilterToLegacy("uncollected"); UpdateAtlasPills(frame); TeleportPanel:RefreshList() end)
+            end)
+        end
+        SizeFilterDropdown(filterDropdown)
+        frame.filterDropdown = filterDropdown
+    end
 
-        rootDescription:CreateDivider()
+    -- Header Row 1: View Switcher (Tiles | Table | Journal), 3-State Filter, Pin, Refresh
+    frame.viewPills = {}
+    local viewDefs = {
+        { val = "tiles",   label = L["ATLAS_VIEW_TILES"]   or "Tiles" },
+        { val = "table",   label = L["ATLAS_VIEW_TABLE"]   or "Table" },
+        { val = "journal", label = L["ATLAS_VIEW_JOURNAL"] or "Journal" },
+    }
+    local xPos = PADDING
+    for _, v in ipairs(viewDefs) do
+        local pill = MakePill(frame, 56, 22, v.label, function()
+            if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+            SyncAtlasView(v.val)
+            UpdateAtlasPills(frame)
+            TeleportPanel:RefreshList()
+        end)
+        pill:SetPoint("TOPLEFT", frame, "TOPLEFT", xPos, -2)
+        pill._val = v.val
+        table_insert(frame.viewPills, pill)
+        xPos = xPos + pill:GetWidth() + 4
+    end
 
-        -- Display section
-        rootDescription:CreateCheckbox(
-            L["GROUP_BY_DEST"],
-            function() return TeleportPanel.groupByDestination end,
-            function()
-                TeleportPanel.groupByDestination = not TeleportPanel.groupByDestination
-                if QR.db then QR.db.groupByDestination = TeleportPanel.groupByDestination end
-                TeleportPanel:RefreshList()
-            end
-        )
-    end)
-    SizeFilterDropdown(filterDropdown)
-    frame.filterDropdown = filterDropdown
+    frame.filterPills = {}
+    local filterDefs = {
+        { val = "owned",       label = L["ATLAS_FILTER_OWNED"]       or "Owned" },
+        { val = "uncollected", label = L["ATLAS_FILTER_UNCOLLECTED"] or "Uncollected" },
+        { val = "all",         label = L["ALL"]                      or "All" },
+    }
+    xPos = xPos + 10
+    for _, f in ipairs(filterDefs) do
+        local pill = MakePill(frame, 48, 22, f.label, function()
+            if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+            SyncAtlasFilterToLegacy(f.val)
+            UpdateAtlasPills(frame)
+            TeleportPanel:RefreshList()
+        end)
+        pill:SetPoint("TOPLEFT", frame, "TOPLEFT", xPos, -2)
+        pill._val = f.val
+        table_insert(frame.filterPills, pill)
+        xPos = xPos + pill:GetWidth() + 4
+    end
 
     -- Refresh button (right-anchored on row 1)
-    local refreshText = L and L["REFRESH"] or "Refresh"
-    local refreshWidth = math_max(70, (#refreshText * 7) + 16)
+    local refreshText = L["REFRESH"] or "Refresh"
+    local refreshWidth = math_max(68, (#refreshText * 7) + 16)
     local refreshButton = QR.CreateModernButton(frame, refreshWidth, 22)
-    refreshButton:SetPoint("TOPRIGHT", -PADDING - 5, -4)
+    refreshButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PADDING, -2)
     refreshButton:SetText(refreshText)
     refreshButton:SetScript("OnClick", function()
         local success, err = pcall(function()
             local now = GetTime()
             if now - TeleportPanel.lastRefreshClickTime < 1 then return end
             TeleportPanel.lastRefreshClickTime = now
-            PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+            if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
 
             TeleportPanel.isScanning = true
             refreshButton:SetText("...")
@@ -803,56 +1031,134 @@ function TeleportPanel:CreateContent(parentFrame)
     refreshButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(L["TOOLTIP_RESCAN"])
-        QR.AddTooltipBranding(GameTooltip)
         GameTooltip:Show()
     end)
     refreshButton:SetScript("OnLeave", GameTooltip_Hide)
     frame.refreshButton = refreshButton
 
-    -- Column headers. They label the columns of the flat list; over the card
-    -- view they name nothing, so RefreshList hides them there. Kept on the
-    -- frame rather than created per refresh, like everything else here.
-    local headerY = -32
+    -- Pin toggle left of Refresh
+    local pinBtn = MakePill(frame, 48, 22, L["ATLAS_PIN"] or "Pin", function()
+        if QR.db then QR.db.atlasPinned = not QR.db.atlasPinned end
+        UpdateAtlasPills(frame)
+    end)
+    pinBtn:SetPoint("RIGHT", refreshButton, "LEFT", -6, 0)
+    pinBtn:SetScript("OnEnter", function(owner)
+        GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+        GameTooltip:SetText(L["ATLAS_PIN_TT"] or "Keep Atlas open after casting a teleport")
+        GameTooltip:Show()
+    end)
+    pinBtn:SetScript("OnLeave", GameTooltip_Hide)
+    frame.pinBtn = pinBtn
+
+    -- Header Row 2: Live Search, Favorites filter, Hero's Path filter, Status Summary
+    local searchBox
+    if QR.Chrome and QR.Chrome.CreateSearchBox then
+        searchBox = QR.Chrome.CreateSearchBox(frame, 200, 20, L["ATLAS_SEARCH_PLACEHOLDER"] or "Search teleports or zones...")
+    else
+        searchBox = CreateFrame("EditBox", "QRAtlasSearchBox", frame, "InputBoxTemplate")
+        searchBox:SetSize(200, 20)
+        searchBox:SetAutoFocus(false)
+    end
+    searchBox:SetPoint("TOPLEFT", frame, "TOPLEFT", PADDING, -28)
+    searchBox:HookScript("OnTextChanged", function(box)
+        TeleportPanel.searchQuery = box:GetText() or ""
+        if not TeleportPanel.isShowing then return end
+        if searchDebounceTimer then
+            searchDebounceTimer:Cancel()
+            searchDebounceTimer = nil
+        end
+        if C_Timer and C_Timer.NewTimer then
+            searchDebounceTimer = C_Timer.NewTimer(0.15, function()
+                searchDebounceTimer = nil
+                if TeleportPanel.isShowing and not InCombatLockdown() then
+                    TeleportPanel:RefreshList()
+                end
+            end)
+        else
+            TeleportPanel:RefreshList()
+        end
+    end)
+    frame.searchBox = searchBox
+    self.searchBox = searchBox
+    if searchBox.HookScript then
+        pcall(searchBox.HookScript, searchBox, "OnEscapePressed", function(box)
+            box:ClearFocus()
+        end)
+    end
+
+    local favBtn = MakePill(frame, 76, 20, "* " .. (L["ATLAS_FAVORITES"] or "Favorites"), function()
+        TeleportPanel.favoritesOnly = not TeleportPanel.favoritesOnly
+        UpdateAtlasPills(frame)
+        TeleportPanel:RefreshList()
+    end)
+    favBtn:SetPoint("LEFT", searchBox, "RIGHT", 8, 0)
+    favBtn:SetScript("OnEnter", function(owner)
+        GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(L["ATLAS_FAVORITES"] or "Favorites", 1, 0.82, 0)
+        GameTooltip:AddLine(L["ATLAS_RIGHT_CLICK_FAV_TT"] or "Right-click any owned teleport to toggle favorite", 0.85, 0.85, 0.85, true)
+        GameTooltip:Show()
+    end)
+    favBtn:SetScript("OnLeave", GameTooltip_Hide)
+    frame.favBtn = favBtn
+
+    local heroBtn = MakePill(frame, 90, 20, L["ATLAS_HEROS_PATH"] or "Hero's Path", function()
+        TeleportPanel.heroPathOnly = not TeleportPanel.heroPathOnly
+        UpdateAtlasPills(frame)
+        TeleportPanel:RefreshList()
+    end)
+    heroBtn:SetPoint("LEFT", favBtn, "RIGHT", 6, 0)
+    heroBtn:SetScript("OnEnter", function(owner)
+        GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(L["ATLAS_HEROS_PATH"] or "Hero's Path", 1, 0.82, 0)
+        GameTooltip:AddLine(L["ATLAS_HEROS_PATH_TT"] or "Show only Mythic+ dungeon teleport spells", 0.85, 0.85, 0.85, true)
+        GameTooltip:Show()
+    end)
+    heroBtn:SetScript("OnLeave", GameTooltip_Hide)
+    frame.heroBtn = heroBtn
+
+    local statusSummary = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    statusSummary:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PADDING, -32)
+    statusSummary:SetTextColor(0.82, 0.78, 0.68)
+    statusSummary:SetText("")
+    frame.statusSummary = statusSummary
+
+    UpdateAtlasPills(frame)
+
+    -- Column headers (visible in Table view)
+    local headerY = -56
     local nameHeader = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     nameHeader:SetPoint("TOPLEFT", PADDING + ICON_SIZE + 10, headerY)
     nameHeader:SetText(C.WHITE .. L["NAME"] .. C.R)
     frame.nameHeader = nameHeader
 
     local statusHeader = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    statusHeader:SetPoint("TOPRIGHT", -PADDING - 5, headerY)
+    statusHeader:SetPoint("TOPRIGHT", -PADDING - 22, headerY)
     statusHeader:SetText(C.WHITE .. L["STATUS"] .. C.R)
     frame.statusHeader = statusHeader
 
-    -- Header separator
     local headerSep = frame:CreateTexture(nil, "ARTWORK")
-    headerSep:SetColorTexture(0.5, 0.5, 0.5, 0.5)
+    headerSep:SetColorTexture(0.55, 0.45, 0.25, 0.55)
     headerSep:SetHeight(1)
     headerSep:SetPoint("TOPLEFT", PADDING, headerY - 12)
     headerSep:SetPoint("TOPRIGHT", -PADDING, headerY - 12)
     frame.headerSep = headerSep
 
-    -- Create scroll frame for teleport list
     local scrollFrame = CreateFrame("ScrollFrame", "QRTeleportScrollFrame", frame, "UIPanelScrollFrameTemplate")
     scrollFrame:SetPoint("TOPLEFT", PADDING, headerY - 15)
-    scrollFrame:SetPoint("BOTTOMRIGHT", -PADDING - 12, PADDING + 5)
+    scrollFrame:SetPoint("BOTTOMRIGHT", -PADDING - 18, PADDING)
     frame.scrollFrame = scrollFrame
-    QR.SkinScrollBar(scrollFrame)
+    if QR.Chrome and QR.Chrome.SkinScrollFrame then
+        QR.Chrome.SkinScrollFrame(scrollFrame)
+    elseif QR.SkinScrollBar then
+        QR.SkinScrollBar(scrollFrame)
+    end
 
-    -- Content frame inside scroll frame
     local scrollChild = CreateFrame("Frame", nil, scrollFrame)
-    local window = QR.MainFrame and QR.MainFrame.frame
-    local contentWidth = window and window:GetWidth() or 0
-    if contentWidth < PANEL_MIN_WIDTH then contentWidth = PANEL_MIN_WIDTH end
-    scrollChild:SetSize(contentWidth - 40, 1)
+    local contentWidth = frame.GetWidth and frame:GetWidth() or PANEL_MIN_WIDTH
+    if contentWidth < 200 then contentWidth = PANEL_MIN_WIDTH end
+    scrollChild:SetSize(math_max(200, contentWidth - 42), 1)
     scrollFrame:SetScrollChild(scrollChild)
     frame.scrollChild = scrollChild
-
-    -- Status summary at bottom
-    local statusSummary = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    statusSummary:SetPoint("BOTTOMLEFT", PADDING + 5, PADDING - 8)
-    statusSummary:SetTextColor(0.7, 0.7, 0.7)
-    statusSummary:SetText("")
-    frame.statusSummary = statusSummary
 
     self.frame = frame
     return frame
@@ -925,7 +1231,6 @@ function TeleportPanel:ConfigureRowTooltip(row)
             GameTooltip:AddLine(L["ACQUISITION_CLICK_HINT"], 1, 1, 1, true)
         end
         AddDestinationHint(self.entry)
-        QR.AddTooltipBranding(GameTooltip)
         GameTooltip:Show()
     end)
 
@@ -981,6 +1286,14 @@ function TeleportPanel:ConfigureRowIcon(row, entry)
             if configured then
                 iconBtn:SetSize(ICON_SIZE, ICON_SIZE)
                 QR.SecureButtons:AttachOverlay(iconBtn, row, self.frame and self.frame.scrollFrame, 2, true)
+                iconBtn.qrOnRightClick = function()
+                    TeleportPanel:ToggleFavorite(entry.id)
+                end
+                iconBtn.qrAfterUse = function()
+                    if not (QR.db and QR.db.atlasPinned) and not InCombatLockdown() then
+                        TeleportPanel:Hide("atlas-cast")
+                    end
+                end
 
                 -- Create icon texture on the secure button
                 if not iconBtn.iconTexture then
@@ -988,6 +1301,7 @@ function TeleportPanel:ConfigureRowIcon(row, entry)
                     iconBtn.iconTexture:SetAllPoints()
                 end
                 iconBtn.iconTexture:SetTexture(iconTexture)
+                QR.CropIcon(iconBtn.iconTexture)
                 iconBtn.iconTexture:Show()
 
                 -- Hide any leftover border from recycled buttons
@@ -1020,8 +1334,11 @@ function TeleportPanel:ConfigureRowIcon(row, entry)
                         GameTooltip:AddLine(" ")
                         GameTooltip:AddLine("|cFFFF0000" .. L["CANNOT_USE_IN_COMBAT"] .. "|r")
                     end
+                    if QR.AddEquippableTooltipHint then
+                        QR.AddEquippableTooltipHint(GameTooltip, self.teleportID)
+                    end
                     AddDestinationHint(entry)
-                    QR.AddTooltipBranding(GameTooltip)
+                    GameTooltip:AddLine(L["ATLAS_RIGHT_CLICK_FAV_TT"] or "Right-click: Toggle favorite", 0.55, 0.80, 0.95, true)
                     GameTooltip:Show()
                 end)
                 iconBtn:SetScript("OnLeave", function()
@@ -1049,6 +1366,7 @@ function TeleportPanel:ConfigureRowIcon(row, entry)
         row.icon = icon
     end
     icon:SetTexture(iconTexture)
+    QR.CropIcon(icon)
     -- Desaturate non-owned items
     if entry.status == STATUS.MISSING or entry.status == STATUS.NA or entry.status == STATUS.UNAVAILABLE then
         icon:SetDesaturated(true)
@@ -1079,7 +1397,8 @@ function TeleportPanel:ConfigureRowTexts(row, entry)
 
     -- Apply status color to name (localized via WoW API)
     local name = GetLocalizedTeleportName(entry) or ("ID: " .. entry.id)
-    local coloredName = entry.status.color .. name .. "|r"
+    local starPrefix = IsFavorite(entry.id) and "|cFFFFD100*|r " or ""
+    local coloredName = starPrefix .. entry.status.color .. name .. "|r"
     nameText:SetText(coloredName)
     if nameText.SetTextToFit then nameText:SetTextToFit(coloredName) end
     nameText:Show()
@@ -1119,11 +1438,11 @@ function TeleportPanel:ConfigureRowTexts(row, entry)
     statusText:Show()
 
     if entry.status == STATUS.MISSING and not row.helpButton then
-        local helpButton = QR.CreateModernButton(row, 104, 24)
+        local helpButton = QR.CreateModernButton(row, 116, 24)
         helpButton:SetPoint("RIGHT", row, "RIGHT", -4, 0)
         helpButton:SetText(L["ACQUISITION_HELP"])
         helpButton:SetScript("OnClick", function()
-            PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+            if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
             TeleportPanel:ShowAcquisitionHelp(row.entry)
         end)
         helpButton:SetScript("OnEnter", function(button)
@@ -1131,7 +1450,6 @@ function TeleportPanel:ConfigureRowTexts(row, entry)
             local unavailable = TeleportPanel:IsAcquisitionUnavailable(row.entry)
             GameTooltip:SetText(L[unavailable and "ACQUISITION_UNOBTAINABLE" or "ACQUISITION_HELP"])
             if unavailable then GameTooltip:AddLine(L["ACQUISITION_UNOBTAINABLE_HINT"], 0.8, 0.8, 0.8, true) end
-            QR.AddTooltipBranding(GameTooltip)
             GameTooltip:Show()
         end)
         helpButton:SetScript("OnLeave", GameTooltip_Hide)
@@ -1140,13 +1458,18 @@ function TeleportPanel:ConfigureRowTexts(row, entry)
     local missing = entry.status == STATUS.MISSING
     if row.helpButton then
         row.helpButton:SetShown(missing)
-        row.helpButton:SetText(L[self:IsAcquisitionUnavailable(entry)
-            and "ACQUISITION_UNOBTAINABLE_SHORT" or "ACQUISITION_HELP"])
+        local helpLabel = L[self:IsAcquisitionUnavailable(entry)
+            and "ACQUISITION_UNOBTAINABLE_SHORT" or "ACQUISITION_HELP"]
+        row.helpButton:SetText(helpLabel)
+        if row.helpButton.GetFontString and row.helpButton:GetFontString() and row.helpButton:GetFontString().GetStringWidth then
+            row.helpButton:SetWidth(math_max(116, (row.helpButton:GetFontString():GetStringWidth() or 0) + 18))
+        end
     end
     if missing then statusText:Hide() end
     -- Keep a dedicated action visible without placing it over the item name.
-    nameText:SetPoint("RIGHT", row, "RIGHT", missing and -114 or -70, 0)
-    destText:SetPoint("RIGHT", row, "RIGHT", missing and -114 or -70, 0)
+    local rightReserve = missing and -128 or -92
+    nameText:SetPoint("RIGHT", row, "RIGHT", rightReserve, 0)
+    destText:SetPoint("RIGHT", row, "RIGHT", rightReserve, 0)
 end
 
 --- Create a row for a single teleport entry
@@ -1174,15 +1497,22 @@ function TeleportPanel:CreateTeleportRow(entry, yOffset)
     self:ConfigureRowTooltip(row)
     self:ConfigureRowIcon(row, entry)
     self:ConfigureRowTexts(row, entry)
-    row:SetScript("OnMouseUp",nil)
+    row:SetScript("OnMouseUp", nil)
     if entry.status == STATUS.MISSING then
-        row:SetScript("OnMouseUp",function(_,button)
+        row:SetScript("OnMouseUp", function(_, button)
             if button == "LeftButton" then
                 PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
                 TeleportPanel:OpenAcquisitionDetails(row.entry)
             elseif button == "RightButton" then
                 PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
                 TeleportPanel:ShowAcquisitionHelp(row.entry)
+            end
+        end)
+    else
+        row:SetScript("OnMouseUp", function(_, button)
+            if button == "RightButton" then
+                PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+                TeleportPanel:ToggleFavorite(entry.id)
             end
         end)
     end
@@ -1210,7 +1540,10 @@ function TeleportPanel:GetItemLocationInfo(itemID, entry)
 
     -- Check bag scan cache to avoid scanning 150+ slots on every tooltip hover
     local now = GetTime()
-    if now - bagScanCacheTime < BAG_CACHE_TTL and bagScanCache[itemID] ~= nil then
+    if now - bagScanCacheTime >= BAG_CACHE_TTL then
+        wipe(bagScanCache)
+        bagScanCacheTime = now
+    elseif bagScanCache[itemID] ~= nil then
         return bagScanCache[itemID]
     end
 
@@ -1218,15 +1551,14 @@ function TeleportPanel:GetItemLocationInfo(itemID, entry)
     local safeNumSlots = QR.PlayerInventory.SafeGetContainerNumSlots
     local safeItemID = QR.PlayerInventory.SafeGetContainerItemID
 
-    -- Check bags
+    -- Check bags (0-4 standard + 5 reagent bag in Retail)
     local result = nil
-    for bag = 0, 4 do
+    for bag = 0, 5 do
         local numSlots = safeNumSlots(bag)
         for slot = 1, numSlots do
             if safeItemID(bag, slot) == itemID then
                 result = string_format(L["LOC_IN_BAGS"], bag, slot)
                 bagScanCache[itemID] = result
-                bagScanCacheTime = now
                 return result
             end
         end
@@ -1237,12 +1569,11 @@ function TeleportPanel:GetItemLocationInfo(itemID, entry)
         -- Main bank slots (bag -1)
         local numBankSlots = safeNumSlots(-1)
         for slot = 1, numBankSlots do
-            if safeItemID(-1, slot) == itemID then
-                result = L["LOC_IN_BANK_MAIN"]
-                bagScanCache[itemID] = result
-                bagScanCacheTime = now
-                return result
-            end
+                if safeItemID(-1, slot) == itemID then
+                    result = L["LOC_IN_BANK_MAIN"]
+                    bagScanCache[itemID] = result
+                    return result
+                end
         end
         -- Bank bags (5-11)
         for bag = 5, 11 do
@@ -1251,7 +1582,6 @@ function TeleportPanel:GetItemLocationInfo(itemID, entry)
                 if safeItemID(bag, slot) == itemID then
                     result = string_format(L["LOC_IN_BANK_BAG"], bag - 4)
                     bagScanCache[itemID] = result
-                    bagScanCacheTime = now
                     return result
                 end
             end
@@ -1262,13 +1592,11 @@ function TeleportPanel:GetItemLocationInfo(itemID, entry)
     if entry and (entry.status == STATUS.OWNED or entry.status == STATUS.READY or entry.status == STATUS.ON_CD) then
         result = L["LOC_BANK_OR_BAGS"]
         bagScanCache[itemID] = result
-        bagScanCacheTime = now
         return result
     end
 
     -- Cache nil result too (as false, since cache uses ~= nil check)
     bagScanCache[itemID] = false
-    bagScanCacheTime = now
     return nil
 end
 
@@ -1279,26 +1607,35 @@ end
 local function CheckReputationRequirement(factionName, requiredLevel)
     if not factionName then return false, 0, L["UNKNOWN"] end
 
-    -- Map standing names (English keys from data) to numeric values
     local standingValues = {
         ["Hated"] = 1, ["Hostile"] = 2, ["Unfriendly"] = 3, ["Neutral"] = 4,
         ["Friendly"] = 5, ["Honored"] = 6, ["Revered"] = 7, ["Exalted"] = 8,
     }
     local requiredValue = standingValues[requiredLevel] or 5
-    -- Localized standing name for display (WoW provides FACTION_STANDING_LABEL1..8)
-    local localizedRequiredLevel = _G and _G["FACTION_STANDING_LABEL" .. requiredValue] or requiredLevel
+    local targetLower = factionName:lower()
 
-    -- Find the faction ID by name (iterate through known factions)
-    local numFactions = GetNumFactions and GetNumFactions() or 0
+    local rep = _G.C_Reputation
+    if rep and rep.GetNumFactions and rep.GetFactionDataByIndex then
+        local count = rep.GetNumFactions() or 0
+        for i = 1, count do
+            local data = rep.GetFactionDataByIndex(i)
+            if type(data) == "table" and data.name and data.name:lower() == targetLower then
+                local standingID = data.reaction or 4
+                local standingName = _G["FACTION_STANDING_LABEL" .. standingID] or L["UNKNOWN"]
+                return standingID >= requiredValue, standingID, standingName
+            end
+        end
+    end
+
+    local numFactions = _G.GetNumFactions and _G.GetNumFactions() or 0
     for i = 1, numFactions do
-        local name, _, standingID = GetFactionInfo(i)
-        if name and name:lower() == factionName:lower() then
+        local name, _, standingID = _G.GetFactionInfo(i)
+        if name and name:lower() == targetLower then
             local standingName = _G["FACTION_STANDING_LABEL" .. standingID] or L["UNKNOWN"]
             return standingID >= requiredValue, standingID, standingName
         end
     end
 
-    -- Faction not found in player's known factions
     return false, 0, L["UNKNOWN"]
 end
 
@@ -1330,15 +1667,20 @@ end
 -- @param itemID number The item ID
 -- @param entry table The teleport entry
 -- @return string|nil Acquisition info or nil
-function TeleportPanel:GetAcquisitionInfo(itemID, entry)
+function TeleportPanel:GetAcquisitionInfo(itemID, entry, forParchment)
     L = QR.L
     if not itemID or not entry then return nil end
 
     local data = entry.data
     if not data then return nil end
 
+    local cOK = forParchment and (C.PARCHMENT_READY or "|cFF0A4D14") or "|cFF00FF00"
+    local cWarn = forParchment and (C.PARCHMENT_WARN or "|cFF7A4200") or "|cFFFFFF00"
+    local cLabel = forParchment and (C.PARCHMENT_TITLE or "|cFF241205") or C.WHITE
+    local cMuted = forParchment and (C.PARCHMENT_MUTED or "|cFF472B12") or C.GRAY
+
     if self:IsAcquisitionUnavailable(entry) then
-        return C.GRAY .. L["ACQUISITION_UNOBTAINABLE"] .. C.R .. "\n" .. L["ACQUISITION_UNOBTAINABLE_HINT"]
+        return cMuted .. L["ACQUISITION_UNOBTAINABLE"] .. C.R .. "\n" .. L["ACQUISITION_UNOBTAINABLE_HINT"]
     end
 
     local lines = {}
@@ -1350,7 +1692,7 @@ function TeleportPanel:GetAcquisitionInfo(itemID, entry)
         local isMet, currentStanding, standingName = CheckReputationRequirement(factionName, requiredLevel)
 
         local statusIcon = isMet and "|A:common-icon-checkmark:14:14|a" or "|A:common-icon-redx:14:14|a"
-        local statusColor = isMet and "|cFF00FF00" or "|cFFFFFF00"
+        local statusColor = isMet and cOK or cWarn
 
         -- Use localized standing name from WoW globals (FACTION_STANDING_LABEL1..8)
         local standingValues = {
@@ -1423,7 +1765,7 @@ function TeleportPanel:GetAcquisitionInfo(itemID, entry)
             end
         end
 
-        table_insert(lines, string_format(C.WHITE .. L["LOC_VENDOR"] .. C.R .. " %s", vendorName))
+        table_insert(lines, string_format(cLabel .. L["LOC_VENDOR"] .. C.R .. " %s", vendorName))
         if locationStr and locationStr ~= "" then
             table_insert(lines, string_format("   %s %s", L["LOC_LOCATION"], locationStr))
         end
@@ -1438,7 +1780,7 @@ function TeleportPanel:GetAcquisitionInfo(itemID, entry)
     -- Add specific acquisition text (localized via L[] keys)
     if data.acquisition then
         local localizedAcq = GetLocalizedAcquisition(data.acquisition)
-        table_insert(lines, C.GRAY .. localizedAcq .. C.R)
+        table_insert(lines, cMuted .. localizedAcq .. C.R)
     end
 
     -- Generic hints based on item type (only if no specific info)
@@ -1895,63 +2237,75 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
     local url = self:GetAcquisitionURL(entry)
     if not url then return false end
     if not self.acquisitionFrame then
-        local frame = QR.CreateStandardWindow({name="QuickRouteAcquisitionFrame",title=L["ACQUISITION_HELP"],width=560,height=470})
+        local frame
+        if QR.Chrome and QR.Chrome.CreateParchmentDrawer then
+            frame = QR.Chrome.CreateParchmentDrawer({
+                name = "QuickRouteAcquisitionFrame",
+                title = L["ACQUISITION_HELP"],
+                width = 420,
+                height = 310,
+                frameStrata = "DIALOG",
+                unmanaged = false,
+            })
+        else
+            frame = QR.CreateStandardWindow({ name = "QuickRouteAcquisitionFrame", title = L["ACQUISITION_HELP"], width = 420, height = 310 })
+        end
         self.acquisitionFrame = frame
-        local name = frame:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
-        name:SetPoint("TOPLEFT",18,-48)
-        name:SetWidth(524)
+        local host = frame.Content or frame
+        local name = host:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        name:SetPoint("TOPLEFT", 6, -4)
+        name:SetPoint("TOPRIGHT", -6, -4)
         name:SetJustifyH("LEFT")
         frame.itemName = name
-        local scroll = CreateFrame("ScrollFrame","QuickRouteAcquisitionScroll",frame,"UIPanelScrollFrameTemplate")
-        scroll:SetPoint("TOPLEFT",18,-86)
-        scroll:SetSize(500,205)
+        local scroll = CreateFrame("ScrollFrame", "QuickRouteAcquisitionScroll", host, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -8)
+        scroll:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -22, 86)
         QR.SkinScrollBar(scroll)
-        local child = CreateFrame("Frame",nil,scroll)
-        child:SetSize(500,205)
+        local child = CreateFrame("Frame", nil, scroll)
+        child:SetSize(366, 140)
         scroll:SetScrollChild(child)
-        local details = child:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+        local details = child:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        details:SetTextColor(0.14, 0.08, 0.03, 1)
         details:SetPoint("TOPLEFT")
-        details:SetWidth(492)
+        details:SetWidth(358)
         details:SetJustifyH("LEFT")
         details:SetWordWrap(true)
-        frame.details,frame.detailContent,frame.detailScroll = details,child,scroll
-        local hint = frame:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-        hint:SetPoint("TOPLEFT",18,-304)
-        hint:SetSize(524,36)
-        hint:SetJustifyH("LEFT")
-        hint:SetText(L["ACQUISITION_ATT_HINT"])
-        local copyHint = frame:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-        copyHint:SetPoint("TOPLEFT",18,-350)
-        copyHint:SetWidth(524)
+        frame.details, frame.detailContent, frame.detailScroll = details, child, scroll
+        local copyHint = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        copyHint:SetPoint("BOTTOMLEFT", 6, 56)
+        copyHint:SetPoint("BOTTOMRIGHT", -6, 56)
         copyHint:SetJustifyH("LEFT")
-        copyHint:SetText(L["ACQUISITION_COPY_LINK"])
-        local link = CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
-        link:SetPoint("TOPLEFT",24,-376)
-        link:SetSize(512,24)
+        copyHint:SetTextColor(0.22, 0.16, 0.10, 1)
+        copyHint:SetText(L["ACQUISITION_COPY_LINK"] or "Copy Wowhead link:")
+        local link = CreateFrame("EditBox", nil, host, "InputBoxTemplate")
+        link:SetPoint("BOTTOMLEFT", 10, 32)
+        link:SetPoint("BOTTOMRIGHT", -10, 32)
+        link:SetHeight(22)
         link:SetAutoFocus(false)
-        link:SetScript("OnEditFocusGained",function(box)box:HighlightText()end)
-        link:SetScript("OnEscapePressed",function(box)box:ClearFocus()end)
+        link:SetScript("OnEditFocusGained", function(box) box:HighlightText() end)
+        link:SetScript("OnEscapePressed", function(box) box:ClearFocus() end)
         frame.link = link
-        local route = QR.CreateModernButton(frame,180,26)
-        route:SetPoint("BOTTOMLEFT",18,20)
+        local route = QR.CreateModernButton(host, 150, 24)
+        route:SetPoint("BOTTOMLEFT", 6, 2)
         route:SetText(L["ACQUISITION_VENDOR_ROUTE"])
-        route:SetScript("OnClick",function()
-            PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+        route:SetScript("OnClick", function()
+            if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
             local location = TeleportPanel:GetAcquisitionLocation(frame.entry)
-            if location and QR.POIRouting then QR.POIRouting:RouteToMapPosition(location.mapID,location.x,location.y) end
+            if location and QR.POIRouting then QR.POIRouting:RouteToMapPosition(location.mapID, location.x, location.y) end
         end)
         frame.routeButton = route
-        local noVendor = frame:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-        noVendor:SetPoint("BOTTOMLEFT",18,57)
-        noVendor:SetWidth(524)
+        local noVendor = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        noVendor:SetTextColor(0.28, 0.17, 0.07, 1)
+        noVendor:SetPoint("BOTTOMLEFT", 6, 6)
+        noVendor:SetWidth(240)
         noVendor:SetJustifyH("LEFT")
         noVendor:SetText(L["ACQUISITION_VENDOR_UNKNOWN"])
         frame.noVendor = noVendor
-        local attButton = QR.CreateModernButton(frame,180,26)
-        attButton:SetPoint("BOTTOMRIGHT",-18,20)
+        local attButton = QR.CreateModernButton(host, 150, 24)
+        attButton:SetPoint("BOTTOMRIGHT", -6, 2)
         attButton:SetText(L["ACQUISITION_OPEN_ATT"])
-        attButton:SetScript("OnClick",function()
-            PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+        attButton:SetScript("OnClick", function()
+            if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
             if not TeleportPanel:OpenInATT(frame.entry) then QR:Print(L["ACQUISITION_ATT_UNAVAILABLE"]) end
         end)
         frame.attButton = attButton
@@ -1959,16 +2313,19 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
     local frame = self.acquisitionFrame
     frame.entry = entry
     local unavailable = self:IsAcquisitionUnavailable(entry)
-    if frame.titleText then frame.titleText:SetText(L[unavailable and "ACQUISITION_UNOBTAINABLE" or "ACQUISITION_HELP"]) end
-    frame.itemName:SetText(GetLocalizedTeleportName(entry) or entry.data.name or tostring(entry.id))
+    local titleStr = L[unavailable and "ACQUISITION_UNOBTAINABLE" or "ACQUISITION_HELP"]
+    if frame.SetTitle then pcall(frame.SetTitle, frame, titleStr)
+    elseif frame.titleText then frame.titleText:SetText(titleStr) end
+    frame.itemName:SetTextColor(0.14, 0.07, 0.02, 1)
+    frame.itemName:SetText(PARCHMENT_INK .. (GetLocalizedTeleportName(entry) or entry.data.name or tostring(entry.id)) .. "|r")
     local location, sourcePath = self:GetAcquisitionLocation(entry)
-    local details = self:GetAcquisitionInfo(entry.id,entry) or L["HINT_CHECK_WOWHEAD"]
+    local details = self:GetAcquisitionInfo(entry.id, entry, true) or L["HINT_CHECK_WOWHEAD"]
     if location and (details == L["HINT_CHECK_TOY_VENDORS"] or details == L["HINT_CHECK_WOWHEAD"]) then details = "" end
     local function append(text)
         details = details ~= "" and (details .. "\n\n" .. text) or text
     end
     local attInfo = self:GetATTAcquisitionInfo(entry, sourcePath)
-    if attInfo then append(attInfo) end
+    if attInfo then append(QR.EscapeUI and QR.EscapeUI(attInfo) or attInfo) end
     if location and location.purchaseRequirements and next(location.purchaseRequirements)
         and location.purchaseAvailable ~= true then
         append(L["ATT_SEARCH_PURCHASE_TT"])
@@ -1976,21 +2333,23 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
     if location and (location.kind ~= "vendor" or location.source == "ATT") then
         local map = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(location.mapID)
         append(L["ACQUISITION_SOURCE"] .. ": " .. (location.name or L["UNKNOWN"])
-            .. string_format("\n%s (%.1f, %.1f)",map and map.name or tostring(location.mapID),location.x*100,location.y*100))
+            .. string_format("\n%s (%.1f, %.1f)", map and map.name or tostring(location.mapID), location.x * 100, location.y * 100))
     end
-    frame.details:SetText(details)
-    frame.detailContent:SetHeight(math_max(205,frame.details:GetStringHeight() or 205))
+    frame.details:SetText(PARCHMENT_INK .. details .. "|r")
+    frame.detailContent:SetHeight(math_max(140, frame.details:GetStringHeight() or 140))
     if frame.detailScroll.SetVerticalScroll then frame.detailScroll:SetVerticalScroll(0) end
     frame.link:SetText(url)
     local hasVendor = location ~= nil
     frame.routeButton:SetShown(hasVendor)
     frame.routeButton:SetText(L[location and location.kind == "vendor" and "ACQUISITION_VENDOR_ROUTE" or "ACQUISITION_SOURCE_ROUTE"])
-    frame.noVendor:SetText(L[unavailable and "ACQUISITION_UNOBTAINABLE" or "ACQUISITION_VENDOR_UNKNOWN"])
+    frame.noVendor:SetText(PARCHMENT_SUB .. L[unavailable and "ACQUISITION_UNOBTAINABLE" or "ACQUISITION_VENDOR_UNKNOWN"] .. "|r")
     frame.noVendor:SetShown(not hasVendor)
     local att = _G.AllTheThings or _G.ATTC
     frame.attButton:SetShown(type(att) == "table" and type(att.CreatePopoutForSearch) == "function")
-    QR.FitWindowScale(frame,QR.db and QR.db.windowScale or 1)
+    QR.FitWindowScale(frame, QR.db and QR.db.windowScale or 1)
+    if frame.SetFrameStrata then frame:SetFrameStrata("DIALOG") end
     frame:Show()
+    if frame.Raise then frame:Raise() end
     return true
 end
 
@@ -2013,6 +2372,8 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
     iconFrame:SetScript("OnMouseUp",nil)
     if iconFrame.helpBadge then iconFrame.helpBadge:Hide() end
     if iconFrame.unavailableBadge then iconFrame.unavailableBadge:Hide() end
+    local isFav = IsFavorite(entry.id)
+    if iconFrame.favStar then iconFrame.favStar:SetShown(isFav) end
 
     if isOwned and QR.SecureButtons and not InCombatLockdown() then
         local iconBtn = QR.SecureButtons:GetButton()
@@ -2022,24 +2383,32 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
             if configured then
                 iconBtn:SetSize(GRID_ICON_SIZE, GRID_ICON_SIZE)
                 QR.SecureButtons:AttachOverlay(iconBtn, iconFrame, self.frame and self.frame.scrollFrame, 0, true)
-
-                if not iconBtn.iconTexture then
-                    iconBtn.iconTexture = iconBtn:CreateTexture(nil, "ARTWORK")
-                    iconBtn.iconTexture:SetAllPoints()
+                iconBtn.qrOnRightClick = function()
+                    TeleportPanel:ToggleFavorite(entry.id)
                 end
-                iconBtn.iconTexture:SetTexture(iconTexture)
-                iconBtn.iconTexture:Show()
-
-                if iconBtn.border then
-                    iconBtn.border:Hide()
+                iconBtn.qrAfterUse = function()
+                    if not (QR.db and QR.db.atlasPinned) and not InCombatLockdown() then
+                        TeleportPanel:Hide("atlas-cast")
+                    end
                 end
 
+                if iconBtn.iconTexture then iconBtn.iconTexture:Hide() end
+                if iconBtn.border then iconBtn.border:Hide() end
                 iconBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+                iconBtn:SetAlpha(1)
 
-                if entry.status == STATUS.ON_CD then
-                    iconBtn:SetAlpha(0.5)
-                else
-                    iconBtn:SetAlpha(1.0)
+                iconFrame.iconTexture:SetTexture(iconTexture)
+                QR.CropIcon(iconFrame.iconTexture)
+                iconFrame.iconTexture:SetDesaturated(false)
+                iconFrame.iconTexture:SetAlpha(entry.status == STATUS.ON_CD and 0.5 or 1.0)
+                iconFrame.iconTexture:Show()
+                if iconFrame.border then
+                    if entry.status == STATUS.READY or entry.status == STATUS.OWNED then
+                        iconFrame.border:SetColorTexture(0, 0.6, 0, 0.7)
+                    else
+                        iconFrame.border:SetColorTexture(0.4, 0.4, 0.4, 0.8)
+                    end
+                    iconFrame.border:Show()
                 end
 
                 -- Tooltip on the secure button
@@ -2057,8 +2426,11 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
                         GameTooltip:AddLine(" ")
                         GameTooltip:AddLine("|cFFFF0000" .. L["CANNOT_USE_IN_COMBAT"] .. "|r")
                     end
+                    if QR.AddEquippableTooltipHint then
+                        QR.AddEquippableTooltipHint(GameTooltip, self.teleportID)
+                    end
                     AddDestinationHint(entry)
-                    QR.AddTooltipBranding(GameTooltip)
+                    GameTooltip:AddLine(L["ATLAS_RIGHT_CLICK_FAV_TT"] or "Right-click: Toggle favorite", 0.55, 0.80, 0.95, true)
                     GameTooltip:Show()
                 end)
                 iconBtn:SetScript("OnLeave", function()
@@ -2067,9 +2439,6 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
 
                 iconBtn:Show()
                 iconFrame.useButton = iconBtn
-
-                -- Hide static icon (secure button replaces it)
-                if iconFrame.iconTexture then iconFrame.iconTexture:Hide() end
                 return
             else
                 QR.SecureButtons:ReleaseButton(iconBtn)
@@ -2079,6 +2448,7 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
 
     -- Fallback: static icon (non-owned or no button available)
     iconFrame.iconTexture:SetTexture(iconTexture)
+    QR.CropIcon(iconFrame.iconTexture)
     iconFrame.iconTexture:Show()
 
     if entry.status == STATUS.MISSING then
@@ -2143,7 +2513,6 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
             GameTooltip:AddLine(L["ACQUISITION_CLICK_HINT"],1,1,1,true)
         end
         AddDestinationHint(self.entry)
-        QR.AddTooltipBranding(GameTooltip)
         GameTooltip:Show()
     end)
     iconFrame:SetScript("OnLeave", function()
@@ -2161,19 +2530,30 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
             local badge = iconFrame:CreateTexture(nil, "OVERLAY")
             badge:SetSize(14, 14)
             badge:SetPoint("BOTTOMRIGHT", -1, 1)
-            badge:SetAtlas("common-icon-redx")
+            if QR.Chrome and QR.Chrome.ApplyVerifiedAtlas then
+                QR.Chrome:ApplyVerifiedAtlas(badge, "common-icon-redx", "Interface\\RaidFrame\\ReadyCheck-NotReady", false)
+            elseif badge.SetTexture then
+                badge:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
+            end
             iconFrame.unavailableBadge = badge
         end
         if iconFrame.unavailableBadge then iconFrame.unavailableBadge:SetShown(unavailable) end
         iconFrame.helpBadge:SetText("?")
         iconFrame.helpBadge:SetShown(not unavailable)
-        iconFrame:SetScript("OnMouseUp",function(_,button)
+        iconFrame:SetScript("OnMouseUp", function(_, button)
             if button == "LeftButton" then
                 PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
                 TeleportPanel:OpenAcquisitionDetails(iconFrame.entry)
             elseif button == "RightButton" then
                 PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
                 TeleportPanel:ShowAcquisitionHelp(iconFrame.entry)
+            end
+        end)
+    else
+        iconFrame:SetScript("OnMouseUp", function(_, button)
+            if button == "RightButton" then
+                PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+                TeleportPanel:ToggleFavorite(entry.id)
             end
         end)
     end
@@ -2263,21 +2643,33 @@ function TeleportPanel.ZoneBannerTiles(mapID)
     if not mapID or not (C_Map and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures) then
         return nil
     end
+    local cached = bannerTilesCache[mapID]
+    if cached ~= nil then
+        if cached == false then return nil end
+        return cached[1], cached[2], cached[3]
+    end
     local layers = C_Map.GetMapArtLayers(mapID)
     local layer = layers and layers[1]
     if not layer or not layer.tileWidth or layer.tileWidth <= 0 or not layer.tileHeight or layer.tileHeight <= 0 then
         return nil
     end
     local tiles = C_Map.GetMapArtLayerTextures(mapID, 1)
-    if not tiles or #tiles == 0 then return nil end
+    if not tiles or #tiles == 0 then
+        return nil
+    end
     local cols = math.ceil((layer.layerWidth or 0) / layer.tileWidth)
     local rows = math.ceil((layer.layerHeight or 0) / layer.tileHeight)
-    if cols < 2 or rows < 1 then return nil end
+    if cols < 2 or rows < 1 then
+        return nil
+    end
     local midRow = math_floor((rows - 1) / 2)
     local leftCol = math_floor(cols / 2) - 1
     local first = midRow * cols + leftCol + 1
     local left, right = tiles[first], tiles[first + 1]
-    if not left or not right then return nil end
+    if not left or not right then
+        return nil
+    end
+    bannerTilesCache[mapID] = { left, right, layer.tileWidth }
     return left, right, layer.tileWidth
 end
 
@@ -2327,15 +2719,22 @@ end
 function TeleportPanel:GetCardFrame()
     local card = table.remove(self.cardPool)
     if not card then
-        card = CreateFrame("Frame", nil, nil, "BackdropTemplate")
+        local tmpl = BackdropTemplateMixin and "BackdropTemplate" or nil
+        card = CreateFrame("Frame", nil, nil, tmpl)
         card:SetHeight(CARD_HEIGHT)
-        card:SetBackdrop({
-            bgFile = "Interface\\Buttons\\WHITE8x8",
-            edgeFile = "Interface\\Buttons\\WHITE8x8",
-            edgeSize = 1,
-        })
-        card:SetBackdropColor(0.082, 0.086, 0.110, 1)        -- #15161c
-        card:SetBackdropBorderColor(0.239, 0.227, 0.200, 1)  -- #3d3a33
+        if card.SetBackdrop then
+            card:SetBackdrop({
+                bgFile = "Interface\\Buttons\\WHITE8x8",
+                edgeFile = "Interface\\Buttons\\WHITE8x8",
+                edgeSize = 1,
+            })
+            card:SetBackdropColor(0.082, 0.086, 0.110, 1)        -- #15161c
+            card:SetBackdropBorderColor(0.239, 0.227, 0.200, 1)  -- #3d3a33
+        else
+            local cardBg = card:CreateTexture(nil, "BACKGROUND")
+            cardBg:SetAllPoints()
+            cardBg:SetColorTexture(0.082, 0.086, 0.110, 1)
+        end
 
         -- The picture: the group's icon scaled to the card's width and cut to
         -- the banner's height (ConfigureCard sets the band).
@@ -2361,8 +2760,16 @@ function TeleportPanel:GetCardFrame()
         -- Darkens towards the bottom so the name stays readable on any picture.
         local scrim = card:CreateTexture(nil, "ARTWORK", nil, 1)
         scrim:SetAllPoints(banner)
-        scrim:SetColorTexture(1, 1, 1, 1)
-        scrim:SetGradient("VERTICAL", CreateColor(0.03, 0.035, 0.055, 0.92), CreateColor(0.03, 0.035, 0.055, 0.06))
+        if scrim.SetGradient and _G.CreateColor then
+            scrim:SetColorTexture(1, 1, 1, 1)
+            local okGrad = pcall(scrim.SetGradient, scrim, "VERTICAL",
+                _G.CreateColor(0.03, 0.035, 0.055, 0.92), _G.CreateColor(0.03, 0.035, 0.055, 0.06))
+            if not okGrad then
+                scrim:SetColorTexture(0.03, 0.035, 0.055, 0.50)
+            end
+        else
+            scrim:SetColorTexture(0.03, 0.035, 0.055, 0.50)
+        end
         card.scrim = scrim
 
         -- Name over continent, both at the banner's bottom-left, stacked: at a
@@ -2400,16 +2807,10 @@ end
 --- Give a card back, and its icon frames with it.
 function TeleportPanel:ReleaseCardFrame(card)
     if not card then return end
-    -- The icons are let go of, not released: ClearIcons owns that, and doing
-    -- it here as well returned each frame to the pool twice.
-    for _, iconFrame in ipairs(card.iconFrames or {}) do
-        iconFrame:Hide()
-        iconFrame:SetParent(nil)
-        iconFrame:ClearAllPoints()
-    end
+    -- Icons are already reparented to recycleContainer and returned to iconPool by ClearIcons.
     if card.iconFrames then wipe(card.iconFrames) end
     card:Hide()
-    card:SetParent(nil)
+    card:SetParent(recycleContainer)
     card:ClearAllPoints()
     table_insert(self.cardPool, card)
 end
@@ -2451,12 +2852,16 @@ function TeleportPanel:ConfigureCard(card, group, cardWidth)
             tile:SetTexCoord(TeleportPanel.BannerTexCoords(half, CARD_BANNER_HEIGHT, tileSize))
             tile:Show()
         end
+        card.banner:SetAlpha(1)
+        if card.banner.SetVertexColor then card.banner:SetVertexColor(1, 1, 1) end
         card.banner:Hide()
     else
         local best = group.teleports and group.teleports[1]
         card.banner:SetTexture(best and GetIconTexture(best)
             or "Interface\\Icons\\INV_Misc_QuestionMark")
         card.banner:SetTexCoord(TeleportPanel.BannerTexCoords(cardWidth, CARD_BANNER_HEIGHT, CARD_ICON_SOURCE_SIZE))
+        card.banner:SetAlpha(0.28)
+        if card.banner.SetVertexColor then card.banner:SetVertexColor(0.60, 0.55, 0.45) end
         card.banner:Show()
         for _, tile in ipairs(card.tiles) do tile:Hide() end
     end
@@ -2511,7 +2916,12 @@ function TeleportPanel:CreateGroupCards(groups, yOffset)
     if availableWidth <= 0 then
         -- Before native anchor layout has resolved, reserve the same gutters
         -- as CreateContent's ScrollFrame instead of using the full panel.
-        availableWidth = self.frame:GetWidth() - PADDING * 2 - 12
+        local frameW = self.frame.GetWidth and self.frame:GetWidth() or 0
+        if frameW <= 0 and self.atlasFrame and self.atlasFrame.GetWidth then
+            frameW = self.atlasFrame:GetWidth() - 16
+        end
+        if frameW <= 0 then frameW = ATLAS_WIDTH - 16 end
+        availableWidth = frameW - PADDING * 2 - 12
     end
     local cardWidth, perRow = self:CardWidth(availableWidth)
 
@@ -2592,6 +3002,64 @@ function TeleportPanel:GetRowFrame()
     return row
 end
 
+--- Acquire or recycle a continent panel frame for Journal view.
+function TeleportPanel:GetJournalPanel()
+    local banner = table.remove(self.journalPanelPool)
+    if not banner then
+        local tmpl = BackdropTemplateMixin and "BackdropTemplate" or nil
+        banner = CreateFrame("Frame", nil, nil, tmpl)
+        if banner.SetBackdrop then
+            banner:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+            banner:SetBackdropColor(0.10, 0.08, 0.06, 0.85)
+            banner:SetBackdropBorderColor(0.55, 0.43, 0.22, 0.85)
+        else
+            local bg = banner:CreateTexture(nil, "BACKGROUND", nil, -1)
+            bg:SetAllPoints()
+            bg:SetColorTexture(0.10, 0.08, 0.06, 0.85)
+        end
+
+        local tileLeft = banner:CreateTexture(nil, "BACKGROUND")
+        tileLeft:SetPoint("TOPLEFT", banner, "TOPLEFT", 1, -1)
+        tileLeft:SetPoint("BOTTOMRIGHT", banner, "BOTTOM", 0, 1)
+        tileLeft:SetAlpha(0.32)
+        banner.tileLeft = tileLeft
+
+        local tileRight = banner:CreateTexture(nil, "BACKGROUND")
+        tileRight:SetPoint("TOPLEFT", banner, "TOP", 0, -1)
+        tileRight:SetPoint("BOTTOMRIGHT", banner, "BOTTOMRIGHT", -1, 1)
+        tileRight:SetAlpha(0.32)
+        banner.tileRight = tileRight
+
+        local scrim = banner:CreateTexture(nil, "ARTWORK")
+        scrim:SetPoint("TOPLEFT", banner, "TOPLEFT", 1, -1)
+        scrim:SetPoint("BOTTOMRIGHT", banner, "BOTTOMRIGHT", -1, 1)
+        if scrim.SetGradient and _G.CreateColor then
+            local ok = pcall(function()
+                scrim:SetColorTexture(1, 1, 1, 1)
+                scrim:SetGradient("HORIZONTAL", _G.CreateColor(0.08, 0.07, 0.06, 0.05), _G.CreateColor(0.08, 0.07, 0.06, 0.55))
+            end)
+            if not ok then
+                scrim:SetColorTexture(0.08, 0.07, 0.06, 0.25)
+            end
+        else
+            scrim:SetColorTexture(0.08, 0.07, 0.06, 0.25)
+        end
+        banner.scrim = scrim
+    end
+    return banner
+end
+
+--- Return all active Journal continent panels back to pool.
+function TeleportPanel:ClearJournalPanels()
+    for _, panel in ipairs(self.journalPanels or {}) do
+        panel:Hide()
+        panel:SetParent(recycleContainer)
+        panel:ClearAllPoints()
+        table_insert(self.journalPanelPool, panel)
+    end
+    wipe(self.journalPanels)
+end
+
 --- Clear all teleport rows and headers (releases frames to pool)
 function TeleportPanel:ClearRows()
     for _, row in ipairs(self.teleportRows) do
@@ -2601,107 +3069,274 @@ function TeleportPanel:ClearRows()
     self:ClearIcons()
     self:ClearHeaders()
     self:ClearCards()
+    self:ClearJournalPanels()
 end
 
 
 --- Refresh the teleport list
+local function ContinentOf(mapID)
+    local guard = 0
+    local current = mapID
+    while current and current ~= 0 and guard < 12 do
+        local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(current)
+        if not info then break end
+        if info.mapType == 2 then
+            return current, info.name
+        end
+        if not info.parentMapID or info.parentMapID == 0 or info.parentMapID == current then
+            break
+        end
+        current = info.parentMapID
+        guard = guard + 1
+    end
+    return nil, nil
+end
+
+local function CreateJournalContinentView(self, entries, yOffset)
+    local scrollChild = self.frame.scrollChild
+    local viewport = self.frame.scrollFrame
+    local viewportW = viewport and viewport.GetWidth and viewport:GetWidth() or 0
+    local width = (viewportW > 200) and (math_floor(viewportW) - 4) or (scrollChild:GetWidth() or 600)
+    if width < 200 then width = 600 end
+    local groupsByCont, order = {}, {}
+    local unmapped = {}
+    for _, entry in ipairs(entries) do
+        local mapID = entry.data and entry.data.mapID
+        local contID, contName = ContinentOf(mapID)
+        if contID then
+            if not groupsByCont[contID] then
+                groupsByCont[contID] = { mapID = contID, name = contName or ("Continent " .. contID), items = {} }
+                table_insert(order, contID)
+            end
+            table_insert(groupsByCont[contID].items, entry)
+        else
+            table_insert(unmapped, entry)
+        end
+    end
+
+    local iconStep = GRID_ICON_SIZE + 8
+    local maxCols = math_max(1, math_floor((width - 16 + 8) / iconStep))
+    for _, contID in ipairs(order) do
+        local cont = groupsByCont[contID]
+        local header = self:GetHeaderFrame()
+        table_insert(self.headerRows, header)
+        header:SetParent(scrollChild)
+        header:ClearAllPoints()
+        header:SetSize(width, 22)
+        header:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -yOffset)
+        if header.zoneText then header.zoneText:SetText(cont.name) end
+        if header.countText then header.countText:SetText("(" .. #cont.items .. ")") end
+        header:Show()
+        yOffset = yOffset + 24
+
+        -- Continent war-table strip using ZoneBannerTiles fallback if continent art is absent (e.g. Khaz Algar 2274)
+        local banner = self:GetJournalPanel()
+        table_insert(self.journalPanels, banner)
+        banner:SetParent(scrollChild)
+        banner:ClearAllPoints()
+        banner:SetWidth(width)
+        banner:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -yOffset)
+
+        local rows = math_max(1, math_ceil(#cont.items / maxCols))
+        local bannerHeight = math_max(70, rows * iconStep + 12)
+        local artMap = cont.items[1] and cont.items[1].data and cont.items[1].data.mapID
+        local tileLeft, tileRight, tileSize
+        if self.ZoneBannerTiles then
+            tileLeft, tileRight, tileSize = self.ZoneBannerTiles(contID)
+            if not (tileLeft and tileRight) and artMap then
+                tileLeft, tileRight, tileSize = self.ZoneBannerTiles(artMap)
+            end
+        end
+        if tileLeft and tileRight then
+            banner.tileLeft:SetTexture(tileLeft)
+            banner.tileRight:SetTexture(tileRight)
+            if self.BannerTexCoords and tileSize then
+                local halfW = math_max(1, (width - 2) / 2)
+                banner.tileLeft:SetTexCoord(self.BannerTexCoords(halfW, bannerHeight, tileSize))
+                banner.tileRight:SetTexCoord(self.BannerTexCoords(halfW, bannerHeight, tileSize))
+            end
+            banner.tileLeft:Show()
+            banner.tileRight:Show()
+        else
+            banner.tileLeft:Hide()
+            banner.tileRight:Hide()
+        end
+
+        for i, entry in ipairs(cont.items) do
+            local col = (i - 1) % maxCols
+            local rowIdx = math_floor((i - 1) / maxCols)
+            local rowFrame = self:GetIconFrame()
+            rowFrame:SetParent(banner)
+            rowFrame:ClearAllPoints()
+            rowFrame:SetPoint("TOPLEFT", banner, "TOPLEFT", 8 + col * iconStep, -8 - rowIdx * iconStep)
+            self:ConfigureGridIcon(rowFrame, entry)
+            rowFrame:Show()
+            table_insert(self.iconFrames, rowFrame)
+        end
+        banner:SetHeight(bannerHeight)
+        banner:Show()
+        yOffset = yOffset + bannerHeight + 8
+    end
+
+    for _, entry in ipairs(unmapped) do
+        local row = self:CreateTeleportRow(entry, yOffset)
+        table_insert(self.teleportRows, row)
+        yOffset = yOffset + ROW_HEIGHT
+    end
+
+    return yOffset
+end
+
 function TeleportPanel:RefreshList()
     if not self.frame then
         return
     end
 
-    if QR.CooldownTracker then QR.CooldownTracker:WatchActiveCooldowns() end
+    if QR.CooldownTracker then QR.CooldownTracker:WatchActiveCooldowns(self) end
 
-    -- Invalidate bag scan cache on refresh
-    wipe(bagScanCache)
-    bagScanCacheTime = 0
-
-    -- Clear existing rows
+    local now = GetTime()
+    if now - bagScanCacheTime >= BAG_CACHE_TTL then
+        wipe(bagScanCache)
+        bagScanCacheTime = now
+    end
     self:ClearRows()
 
-    -- Collect, filter, and sort teleports
+    local viewportW = self.frame.scrollFrame and self.frame.scrollFrame.GetWidth and self.frame.scrollFrame:GetWidth() or 0
+    if viewportW > 200 and self.frame.scrollChild and self.frame.scrollChild.SetWidth then
+        self.frame.scrollChild:SetWidth(math_floor(viewportW) - 4)
+    end
+
     local allTeleports = self:CollectAllTeleports()
     local filtered = self:FilterTeleports(allTeleports)
 
-    -- Apply availability filter (all → usable → obtainable)
-    local availFilter = self.availabilityFilter or (QR.db and QR.db.availabilityFilter) or "all"
-    if availFilter ~= "all" then
-        local availFiltered = {}
-        for _, entry in ipairs(filtered) do
-            if availFilter == "usable" then
-                -- Only off-cooldown, owned items
-                if entry.status == STATUS.READY then
-                    table_insert(availFiltered, entry)
-                end
-            elseif availFilter == "obtainable" then
-                -- Keep existing unlocks; omit confirmed unavailable acquisitions.
-                if entry.status ~= STATUS.NA and not self:IsAcquisitionUnavailable(entry) then
-                    table_insert(availFiltered, entry)
-                end
-            end
+    local availFilter = self.availabilityFilter or (QR.db and QR.db.atlasFilter) or "owned"
+    local searchLower = self.searchQuery and self.searchQuery:lower():trim() or ""
+    local finalFiltered = {}
+    for _, entry in ipairs(filtered) do
+        local passAvail = true
+        if availFilter == "owned" then
+            passAvail = (entry.status == STATUS.READY or entry.status == STATUS.ON_CD
+                or entry.status == STATUS.OWNED or entry.status == STATUS.ZONE)
+        elseif availFilter == "uncollected" then
+            passAvail = (entry.status == STATUS.MISSING and not self:IsAcquisitionUnavailable(entry))
+        elseif availFilter == "usable" then
+            passAvail = (entry.status == STATUS.READY)
+        elseif availFilter == "obtainable" then
+            passAvail = (entry.status ~= STATUS.NA and not self:IsAcquisitionUnavailable(entry))
         end
-        filtered = availFiltered
+        local passFav = (not self.favoritesOnly) or IsFavorite(entry.id)
+        local passHero = (not self.heroPathOnly) or (entry.isHeroPath == true)
+        local passSearch = true
+        if searchLower ~= "" then
+            local name = (GetLocalizedTeleportName(entry) or entry.data.name or ""):lower()
+            local dest = (GetLocalizedDestination(entry) or entry.data.destination or ""):lower()
+            passSearch = name:find(searchLower, 1, true) ~= nil or dest:find(searchLower, 1, true) ~= nil
+        end
+        if passAvail and passFav and passHero and passSearch then
+            table_insert(finalFiltered, entry)
+        end
     end
+    filtered = finalFiltered
 
     local yOffset = 0
-    local readyCount = 0
-    local ownedCount = 0
-    local totalCount = 0
+    local readyCount, ownedCount, totalCount = 0, 0, 0
 
-    -- The column headers belong to the flat list. Over cards they label
-    -- nothing -- visible in a render of the card view as a stray "Name" and
-    -- "Status" floating above the first row.
-    local showColumnHeaders = not self.groupByDestination
+    local view
+    if self.atlasView == "journal" then
+        view = "journal"
+    elseif not self.groupByDestination then
+        view = "table"
+    else
+        view = self.atlasView or "tiles"
+    end
+    local showColumnHeaders = (view == "table")
     if self.frame.nameHeader then self.frame.nameHeader:SetShown(showColumnHeaders) end
     if self.frame.statusHeader then self.frame.statusHeader:SetShown(showColumnHeaders) end
     if self.frame.headerSep then self.frame.headerSep:SetShown(showColumnHeaders) end
 
-    if self.groupByDestination then
-        -- Grouped display: one card per destination, in as many columns as the
-        -- window allows. Replaces the full-width header and icon grid a group
-        -- used to get, which cost 576px of height for eight groups.
+    if view == "tiles" then
         local groups = self:GroupTeleportsByDestination(filtered)
-
         yOffset = self:CreateGroupCards(groups, yOffset)
-
-        for _, group in ipairs(groups) do
-            for _, entry in ipairs(group.teleports) do
-                totalCount = totalCount + 1
-                if entry.status == STATUS.READY or entry.status == STATUS.ON_CD or entry.status == STATUS.OWNED then
-                    ownedCount = ownedCount + 1
-                    if entry.status == STATUS.READY then
-                        readyCount = readyCount + 1
-                    end
-                end
-            end
-        end
-
         self.sortedTeleports = filtered
-    else
-        -- Flat display (original behavior)
+    elseif view == "journal" then
         local sorted = self:SortTeleports(filtered)
         self.sortedTeleports = sorted
-        totalCount = #sorted
-
+        yOffset = CreateJournalContinentView(self, sorted, yOffset)
+    else
+        local sorted = self:SortTeleports(filtered)
+        self.sortedTeleports = sorted
         for _, entry in ipairs(sorted) do
             local row = self:CreateTeleportRow(entry, yOffset)
             table_insert(self.teleportRows, row)
             yOffset = yOffset + ROW_HEIGHT
+        end
+    end
 
-            -- Count stats
-            if entry.status == STATUS.READY or entry.status == STATUS.ON_CD or entry.status == STATUS.OWNED then
-                ownedCount = ownedCount + 1
-                if entry.status == STATUS.READY then
-                    readyCount = readyCount + 1
-                end
+    for _, entry in ipairs(filtered) do
+        totalCount = totalCount + 1
+        if entry.status == STATUS.READY or entry.status == STATUS.ON_CD or entry.status == STATUS.OWNED then
+            ownedCount = ownedCount + 1
+            if entry.status == STATUS.READY then
+                readyCount = readyCount + 1
             end
         end
     end
 
-    -- Update scroll child height
-    self.frame.scrollChild:SetHeight(yOffset + PADDING)
+    if self.frame.emptyState then
+        self.frame.emptyState:Hide()
+    elseif totalCount == 0 and self.frame.scrollFrame then
+        local es = CreateFrame("Frame", nil, self.frame)
+        es:SetPoint("TOPLEFT", self.frame.scrollFrame, "TOPLEFT", 16, -24)
+        es:SetPoint("TOPRIGHT", self.frame.scrollFrame, "TOPRIGHT", -16, -24)
+        es:SetHeight(120)
+        local msg = es:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        msg:SetPoint("TOP", es, "TOP", 0, -12)
+        msg:SetWidth(360)
+        msg:SetJustifyH("CENTER")
+        msg:SetWordWrap(true)
+        msg:SetTextColor(0.82, 0.78, 0.68, 1)
+        es.text = msg
+        local clearBtn = QR.CreateModernButton(es, 130, 24)
+        clearBtn:SetPoint("TOP", msg, "BOTTOM", 0, -12)
+        clearBtn:SetText(L["ATLAS_CLEAR_FILTERS"] or "Clear Filters")
+        clearBtn:SetScript("OnClick", function()
+            TeleportPanel.searchQuery = ""
+            TeleportPanel.favoritesOnly = false
+            TeleportPanel.heroPathOnly = false
+            if TeleportPanel.searchBox then TeleportPanel.searchBox:SetText("") end
+            SyncAtlasFilterToLegacy("all")
+            UpdateAtlasPills(TeleportPanel.frame)
+            TeleportPanel:RefreshList()
+        end)
+        es.clearBtn = clearBtn
+        self.frame.emptyState = es
+    end
+    if self.frame.emptyState then
+        if totalCount == 0 then
+            local reasonKey = "ATLAS_EMPTY_DEFAULT"
+            if searchLower ~= "" then
+                reasonKey = "ATLAS_EMPTY_SEARCH"
+            elseif self.favoritesOnly then
+                reasonKey = "ATLAS_EMPTY_FAVORITES"
+            elseif self.heroPathOnly then
+                reasonKey = "ATLAS_EMPTY_HERO"
+            elseif availFilter == "uncollected" then
+                reasonKey = "ATLAS_EMPTY_UNCOLLECTED"
+            end
+            self.frame.emptyState.text:SetText(L[reasonKey] or "No teleports match the current filter.")
+            self.frame.emptyState:Show()
+            if self.frame.scrollFrame then self.frame.scrollFrame:Hide() end
+        else
+            self.frame.emptyState:Hide()
+            if self.frame.scrollFrame then self.frame.scrollFrame:Show() end
+        end
+    end
 
-    -- Update status summary
+    self.frame.scrollChild:SetHeight(yOffset + PADDING)
+    if QR.SecureButtons and QR.SecureButtons.SyncOverlaysNow then
+        QR.SecureButtons:SyncOverlaysNow()
+    end
+
     self.frame.statusSummary:SetText(string_format(
         L["SHOWING_TELEPORTS"],
         totalCount, ownedCount, readyCount
@@ -2712,24 +3347,28 @@ end
 -- Show/Hide/Toggle
 -------------------------------------------------------------------------------
 
---- Show the teleport panel (delegates to MainFrame)
 function TeleportPanel:Show(reason)
-    if QR.MainFrame then
-        QR.MainFrame:Show("teleports", reason or "teleport-panel-show")
+    if InCombatLockdown() then
+        QR:Print((QR.L and QR.L["CANNOT_USE_IN_COMBAT"]) or "Cannot use during combat")
+        return
     end
+    local frame = self:CreateFrame()
+    self.isShowing = true
+    frame:Show()
+    self:RefreshList()
 end
 
---- Hide the teleport panel (delegates to MainFrame)
 function TeleportPanel:Hide(reason)
-    if QR.MainFrame then
-        QR.MainFrame:Hide(reason or "teleport-panel-hide")
-    end
+    self:ClearRows()
+    self.isShowing = false
+    if self.atlasFrame then self.atlasFrame:Hide() end
 end
 
---- Toggle the teleport panel (delegates to MainFrame)
 function TeleportPanel:Toggle(reason)
-    if QR.MainFrame then
-        QR.MainFrame:Toggle("teleports", reason or "teleport-panel-toggle")
+    if self.isShowing then
+        self:Hide(reason or "teleport-panel-toggle")
+    else
+        self:Show(reason or "teleport-panel-toggle")
     end
 end
 
@@ -2737,68 +3376,68 @@ end
 -- Initialization
 -------------------------------------------------------------------------------
 
---- Initialize the TeleportPanel module
 function TeleportPanel:Initialize()
     if self.initialized then
         return
     end
     self.initialized = true
 
-    -- Initialize localized strings
     InitializeStatusText()
     InitializeFilters()
 
     if QR.CooldownTracker then
         QR.CooldownTracker:RegisterListener(self, function() self:RefreshList() end, function()
-            return self.frame and QR.MainFrame and QR.MainFrame.isShowing
-                and QR.MainFrame.activeTab == "teleports"
+            return self.isShowing and self.frame
         end)
     end
 
-    -- Create content inside MainFrame's teleports content area
-    if QR.MainFrame then
-        local contentFrame = QR.MainFrame:GetContentFrame("teleports")
-        if contentFrame then
-            self:CreateContent(contentFrame)
-        end
-    end
+    self:CreateFrame()
 
-    -- Auto-refresh when inventory changes while panel is showing
     if QR.SecureButtons then
         QR.SecureButtons:RegisterCombatEndCallback(function()
-            if QR.MainFrame and QR.MainFrame.isShowing
-                and QR.MainFrame.activeTab == "teleports" and TeleportPanel.frame then
+            if TeleportPanel.isShowing and TeleportPanel.frame then
                 TeleportPanel:RefreshList()
             end
         end)
     end
 
-    -- Listen for inventory changes to auto-refresh
+    -- Refresh inventory changes while Atlas is open (auto-close handled by secure qrAfterUse)
     local refreshFrame = CreateFrame("Frame")
     local refreshDebounceTimer = nil
-    refreshFrame:RegisterEvent("BAG_UPDATE")
-    refreshFrame:RegisterEvent("TOYS_UPDATED")
-    refreshFrame:RegisterEvent("SPELLS_CHANGED")
+    pcall(refreshFrame.RegisterEvent, refreshFrame, "BAG_UPDATE_DELAYED")
+    pcall(refreshFrame.RegisterEvent, refreshFrame, "TOYS_UPDATED")
+    pcall(refreshFrame.RegisterEvent, refreshFrame, "SPELLS_CHANGED")
     refreshFrame:SetScript("OnEvent", function()
-        local isActive = QR.MainFrame and QR.MainFrame.isShowing and QR.MainFrame.activeTab == "teleports"
-        if isActive and not InCombatLockdown() then
-            if refreshDebounceTimer then
-                refreshDebounceTimer:Cancel()
-            end
+        if TeleportPanel.isShowing and not InCombatLockdown() then
+            if refreshDebounceTimer then refreshDebounceTimer:Cancel() end
             refreshDebounceTimer = C_Timer.NewTimer(0.7, function()
                 refreshDebounceTimer = nil
-                local stillActive = QR.MainFrame and QR.MainFrame.isShowing and QR.MainFrame.activeTab == "teleports"
-                if stillActive and not InCombatLockdown() then
+                if TeleportPanel.isShowing and not InCombatLockdown() then
                     TeleportPanel:RefreshList()
                 end
             end)
         end
     end)
 
-    -- Combat handling is done by MainFrame (single combat callback)
-
     QR:Debug("TeleportPanel initialized")
 end
+
+-------------------------------------------------------------------------------
+-- Legacy MiniTeleportPanel Facade (merged into Teleport Atlas)
+-------------------------------------------------------------------------------
+
+QR.MiniTeleportPanel = {
+    VIEW_TILES = "tiles",
+    VIEW_TABLE = "table",
+    VIEW_JOURNAL = "journal",
+}
+function QR.MiniTeleportPanel:Show() TeleportPanel:Show("mini-facade") end
+function QR.MiniTeleportPanel:Hide() TeleportPanel:Hide("mini-facade") end
+function QR.MiniTeleportPanel:Toggle() TeleportPanel:Toggle("mini-facade") end
+function QR.MiniTeleportPanel:Refresh() TeleportPanel:RefreshList() end
+function QR.MiniTeleportPanel:GetView() return TeleportPanel.atlasView end
+function QR.MiniTeleportPanel:SetView(view) TeleportPanel:SetView(view) end
+function QR.MiniTeleportPanel:Initialize() end
 
 -------------------------------------------------------------------------------
 -- Slash Command

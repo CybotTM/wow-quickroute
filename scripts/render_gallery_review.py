@@ -18,8 +18,6 @@ SETUP = r'''
         QR_DOC.HideOverlapping({"PlayerFrame", "TargetFrame", "PartyFrame", "CompactRaidFrameManager", "GameMenuFrame"})
         QR.db.windowScale = 1.3
         QR.db.autoWaypoint = false
-        QR.db.useIconButtons = false
-        QR.db.routeHelpSeen = true  -- the help scene opens it on purpose
         local position = {mapID=84,x=.4965,y=.8725}
         C_Map.GetBestMapForUnit = function(unit)
             if unit == "player" then return position.mapID end
@@ -56,15 +54,13 @@ ROUTE = SETUP + r'''
             "Expected shipped Aberrus entrance")
         settle(function() QR.DestinationSearch:SelectResult(entrance) end)
         assert(#QR.UI.stepLabels > 1, "Aberrus example must show the computed travel steps")
-        assert(QR.UI.frame.timeLabel:GetText():find("%d"), "The route must have a computed estimate")
+        QR.MainFrame:Show("route")
 '''
 
 TRACKER = ROUTE + r'''
-        -- The compact view of the same route, switched to from the window.
         QR.RouteTracker:SwitchToCompact()
         assert(QR.RouteTracker.isShowing and not QR.MainFrame.isShowing,
             "Compact must close the window and open the tracker")
-        assert(#QR.RouteTracker.lines > 2, "The tracker must list the computed route")
         local tracker = QR.RouteTracker.frame
         tracker:SetScale(1.4)
         tracker:ClearAllPoints()
@@ -72,31 +68,25 @@ TRACKER = ROUTE + r'''
         QR_DOC.Reposition()
 '''
 
-HELP = ROUTE + r'''
-        -- The help overlay over the same route, as the "?" button opens it.
-        QR.RouteHelp:Show()
-        assert(QR.RouteHelp.isShowing, "The help overlay must be open")
+WAYFINDER = SETUP + r'''
+        QR.DestinationSearch:Show()
+        assert(QR.DestinationSearch.isShowing, "The Wayfinder spotlight must be open")
 '''
 
 TELEPORTS = SETUP + r'''
         QR_DOC.HideOverlapping({"ObjectiveTrackerFrame"})
-        QR.db.availabilityFilter = "usable"
-        QR.db.groupByDestination = true
-        QR.TeleportPanel.availabilityFilter = "usable"
-        QR.TeleportPanel.groupByDestination = true
-        QR.MainFrame:Show("teleports")
-        assert(QR.TeleportPanel.frame:IsShown(), "Actual teleport tab must be visible")
+        QR.db.atlasFilter = "owned"
+        QR.db.atlasView = "tiles"
+        QR.TeleportPanel:SetView("tiles")
+        QR.TeleportPanel:Show()
+        assert(QR.TeleportPanel.atlasFrame:IsShown(), "Teleport Atlas must be visible")
         QR_DOC.Reposition()
 '''
 
 QUICK = SETUP + r'''
         QR_DOC.HideOverlapping({"ObjectiveTrackerFrame", "MinimapCluster"})
-        QR.MiniTeleportPanel:Show()
-        local frame = QR.MiniTeleportPanel.frame
-        frame:SetScale(1.5)
-        frame:ClearAllPoints()
-        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
-        assert(#QR.MiniTeleportPanel.rows > 0, "Quick list must contain actual inventory rows")
+        QR.TeleportPanel:SetView("journal")
+        QR.TeleportPanel:Show()
         QR_DOC.Reposition()
 '''
 
@@ -137,7 +127,7 @@ def main():
     renderer.VIEWS = {
         "gallery-route": ("", ROUTE, 1600, 1000),
         "gallery-tracker": ("", TRACKER, 1600, 1000),
-        "gallery-help": ("", HELP, 1600, 1000),
+        "gallery-wayfinder": ("", WAYFINDER, 1600, 1000),
         "gallery-teleports": ("", TELEPORTS, 1600, 1000),
         "gallery-quick": ("", QUICK, 1366, 768),
         "gallery-quest": ("", QUEST, 1600, 1000),

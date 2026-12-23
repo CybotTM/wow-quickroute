@@ -16,7 +16,9 @@ local function withRefresh(fn)
         wi=QR.WaypointIntegration, configure=QR.SecureButtons.ConfigureButton,
         spellTexture=C_Spell.GetSpellTexture, legacySpellTexture=GetSpellTexture,
         after=C_Timer.After, combat=InCombatLockdown,
-        watches=C_QuestLog.GetNumQuestWatches, watchID=C_QuestLog.GetQuestIDForQuestWatchIndex}
+        watches=C_QuestLog.GetNumQuestWatches, watchID=C_QuestLog.GetQuestIDForQuestWatchIndex,
+        questButtonMode=QR.db and QR.db.questButtonMode}
+    if QR.db then QR.db.questButtonMode = "all" end
     local state = {pending={}, watched={}, calls=0, writes=0, configured=0, x=0.3}
     MockWoW.config.inCombatLockdown=false
     C_Map.GetBestMapForUnit=function()return 84 end
@@ -140,6 +142,7 @@ local function withRefresh(fn)
     C_Spell.GetSpellTexture, _G.GetSpellTexture = saved.spellTexture, saved.legacySpellTexture
     C_Timer.After,_G.InCombatLockdown = saved.after,saved.combat
     C_QuestLog.GetNumQuestWatches,C_QuestLog.GetQuestIDForQuestWatchIndex = saved.watches,saved.watchID
+    if QR.db then QR.db.questButtonMode = saved.questButtonMode end
     if not ok then error(err) end
 end
 

@@ -39,7 +39,7 @@ end
 
 --- Refresh only when a known teleport's cooldown state changes. Frequent global
 -- cooldown events must not rebuild every inventory row and secure overlay.
-function CooldownTracker:RefreshWatchedCooldowns(force)
+function CooldownTracker:RefreshWatchedCooldowns(force, excludeOwner)
     if self.notifying or InCombatLockdown() then return end
     if not self:HasActiveListeners() then
         if self.expiryTimer then self.expiryTimer:Cancel() end
@@ -71,20 +71,29 @@ function CooldownTracker:RefreshWatchedCooldowns(force)
     if nearest ~= self.expiryDeadline then
         if self.expiryTimer then self.expiryTimer:Cancel() end
         self.expiryTimer, self.expiryDeadline = nil, nearest
-        if nearest then
-            self.expiryTimer = C_Timer.NewTimer(math.max(0.05, nearest - now + 0.05), function()
-                -- Do not announce readiness if a timer is delivered prematurely.
-                if GetTime() < nearest then return end
-                self.expiryTimer, self.expiryDeadline = nil, nil
-                self:RefreshWatchedCooldowns(false)
-            end)
+        if nearest and C_Timer and C_Timer.NewTimer then
+            local targetDeadline = nearest
+            local function ScheduleExpiry(delay)
+                self.expiryTimer = C_Timer.NewTimer(delay, function()
+                    self.expiryTimer, self.expiryDeadline = nil, nil
+                    local remainingWait = targetDeadline - GetTime()
+                    if remainingWait > 0 then
+                        -- Timer arrived early: re-arm instead of wedging expiryDeadline.
+                        self.expiryDeadline = targetDeadline
+                        ScheduleExpiry(math.max(0.05, remainingWait + 0.05))
+                        return
+                    end
+                    self:RefreshWatchedCooldowns(false)
+                end)
+            end
+            ScheduleExpiry(math.max(0.05, targetDeadline - now + 0.05))
         end
     end
 
     if changed or force then
         self.notifying = true
-        for _, listener in pairs(self.listeners) do
-            if listener.isActive() then
+        for owner, listener in pairs(self.listeners) do
+            if owner ~= excludeOwner and listener.isActive() then
                 local ok, err = pcall(listener.callback)
                 if not ok then QR:Error("Cooldown view refresh: " .. tostring(err)) end
             end
@@ -94,8 +103,9 @@ function CooldownTracker:RefreshWatchedCooldowns(force)
 end
 
 --- Called when a view opens or is manually refreshed, to arm the nearest expiry.
-function CooldownTracker:WatchActiveCooldowns()
-    self:RefreshWatchedCooldowns(false)
+-- @param excludeOwner table|nil Optional listener owner to skip (prevents re-entrant rebuild)
+function CooldownTracker:WatchActiveCooldowns(excludeOwner)
+    self:RefreshWatchedCooldowns(false, excludeOwner)
 end
 
 --- Register one callback per view. No polling and no background inventory scans
@@ -132,16 +142,32 @@ end
 -- Uses GetItemCooldown (global) as primary, C_Container.GetItemCooldown as fallback
 -- @param itemID number The item ID to check
 -- @return table {ready=bool, remaining=seconds, start=number, duration=number}
+--- True when a value can be compared and used in arithmetic.
+-- type() reports the real type of a 12.0+ "secret" value, so it is useless as a
+-- guard on its own: a secret number passes type(v) == "number" and then raises
+-- an immediate Lua error on the first comparison. issecretvalue is the
+-- documented probe and is absent before 12.0, where no value is secret.
+local function IsUsableNumber(value)
+    if type(value) ~= "number" then return false end
+    if issecretvalue and issecretvalue(value) then return false end
+    return value == value and value > -math.huge and value < math.huge
+end
+
 function CooldownTracker:GetItemCooldown(itemID)
-    local start, duration
+    local ok, start, duration
     if GetItemCooldown then
-        start, duration = GetItemCooldown(itemID)
+        ok, start, duration = pcall(GetItemCooldown, itemID)
     elseif C_Container and C_Container.GetItemCooldown then
-        start, duration = C_Container.GetItemCooldown(itemID)
+        ok, start, duration = pcall(C_Container.GetItemCooldown, itemID)
+    end
+    if not ok then
+        start, duration = nil, nil
     end
 
     local remaining = 0
     local ready = true
+    if not IsUsableNumber(start) then start = nil end
+    if not IsUsableNumber(duration) then duration = nil end
 
     if start and start > 0 and duration and duration > 0 then
         remaining = (start + duration) - GetTime()
@@ -158,18 +184,7 @@ function CooldownTracker:GetItemCooldown(itemID)
     return itemCooldownResult
 end
 
---- True when a value can be compared and used in arithmetic.
--- type() reports the real type of a 12.0+ "secret" value, so it is useless as a
--- guard on its own: a secret number passes type(v) == "number" and then raises
--- an immediate Lua error on the first comparison. issecretvalue is the
--- documented probe and is absent before 12.0, where no value is secret.
-local function IsUsableNumber(value)
-    if type(value) ~= "number" then return false end
-    if issecretvalue and issecretvalue(value) then return false end
-    return value == value and value > -math.huge and value < math.huge
-end
-
-local function SpellCooldownResult(ready, remaining, start, duration, isPersonal)
+local function SpellCooldownResult(ready, remaining, start, duration, isPersonal, durationObj)
     spellCooldownResult.ready = ready
     spellCooldownResult.remaining = remaining
     spellCooldownResult.start = start
@@ -177,6 +192,7 @@ local function SpellCooldownResult(ready, remaining, start, duration, isPersonal
     -- Only the modern ignoreGCD query proves that a short spell duration is
     -- personal. Numeric fallback metadata can still describe global recovery.
     spellCooldownResult.isPersonal = isPersonal or false
+    spellCooldownResult.durationObj = durationObj
     return spellCooldownResult
 end
 
@@ -206,6 +222,7 @@ function CooldownTracker:GetSpellCooldown(spellID)
     -- GetRemainingDuration/GetStartTime/GetTotalDuration are documented native
     -- LuaDurationObject methods. Their results can be secret, and method calls
     -- can be restricted: inspect neither without the appropriate public guard.
+    local durationObj
     if C_Spell and C_Spell.GetSpellCooldownDuration then
         local ok, object = pcall(C_Spell.GetSpellCooldownDuration, spellID, true)
         if ok and not (issecretvalue and issecretvalue(object)) then
@@ -216,12 +233,13 @@ function CooldownTracker:GetSpellCooldown(spellID)
                 local remaining = math.max(0, object)
                 return SpellCooldownResult(remaining == 0, remaining, 0, 0, true)
             end
+            durationObj = object
             local remaining = ReadDurationNumber(object, "GetRemainingDuration")
             if remaining then
                 local start = ReadDurationNumber(object, "GetStartTime") or 0
                 local duration = ReadDurationNumber(object, "GetTotalDuration") or 0
                 remaining = math.max(0, remaining)
-                return SpellCooldownResult(remaining == 0, remaining, start, duration, true)
+                return SpellCooldownResult(remaining == 0, remaining, start, duration, true, durationObj)
             end
         end
     end
@@ -233,16 +251,22 @@ function CooldownTracker:GetSpellCooldown(spellID)
         local ok, info = pcall(C_Spell.GetSpellCooldown, spellID)
         if ok and type(info) == "table" then
             local result = NumericSpellCooldown(info.startTime, info.duration)
-            if result then return result end
+            if result then
+                result.durationObj = durationObj
+                return result
+            end
         end
     end
     if GetSpellCooldown then
         local ok, start, duration = pcall(GetSpellCooldown, spellID)
         local result = ok and NumericSpellCooldown(start, duration)
-        if result then return result end
+        if result then
+            result.durationObj = durationObj
+            return result
+        end
     end
     -- Unreadable timing is not evidence that a teleport can be used.
-    return SpellCooldownResult(false, 0, 0, 0)
+    return SpellCooldownResult(false, 0, 0, 0, durationObj ~= nil, durationObj)
 end
 
 --- Get cooldown info for a toy
@@ -252,6 +276,30 @@ end
 function CooldownTracker:GetToyCooldown(itemID)
     -- Toys use the same cooldown API as items
     return self:GetItemCooldown(itemID)
+end
+
+--- Apply a teleport's cooldown state onto a Blizzard Cooldown frame.
+-- Handles 12.x duration objects as well as verified non-secret numeric pairs.
+-- @param cooldownFrame Cooldown
+-- @param id number
+-- @param sourceType string
+function CooldownTracker:ApplyToCooldownFrame(cooldownFrame, id, sourceType)
+    if not cooldownFrame then return end
+    if not id or not sourceType then
+        if cooldownFrame.Clear then cooldownFrame:Clear() end
+        return
+    end
+    local cd = self:GetCooldown(id, sourceType)
+    if cd and cd.durationObj and cooldownFrame.SetCooldownFromDurationObject then
+        local ok = pcall(cooldownFrame.SetCooldownFromDurationObject, cooldownFrame, cd.durationObj)
+        if ok then return end
+    end
+    if cd and not cd.ready and IsUsableNumber(cd.start) and IsUsableNumber(cd.duration)
+        and cd.start > 0 and cd.duration > 0 and cooldownFrame.SetCooldown then
+        cooldownFrame:SetCooldown(cd.start, cd.duration)
+    elseif cooldownFrame.Clear then
+        cooldownFrame:Clear()
+    end
 end
 
 --- Get cooldown info for any teleport type
@@ -382,7 +430,7 @@ end
 -- @param seconds number Time in seconds
 -- @return string Formatted time string
 function CooldownTracker:FormatTime(seconds)
-    if not seconds or seconds <= 0 then
+    if not IsUsableNumber(seconds) or seconds <= 0 then
         return QR.L and QR.L["STATUS_READY"] or "Ready"
     end
 

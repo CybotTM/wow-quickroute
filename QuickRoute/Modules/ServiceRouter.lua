@@ -123,26 +123,85 @@ function SR:FindNearest(serviceType)
     return self:FindNearestLocation(self:GetLocations(serviceType))
 end
 
---- Route to the nearest service of the given type
+local function ReadPlayerOrigin()
+    if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil end
+    local ok, point = pcall(function()
+        local mapID = C_Map.GetBestMapForUnit("player")
+        if not IsFinite(mapID) or mapID <= 0 then return nil end
+        local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+        if not pos then return nil end
+        local p = { mapID = mapID, x = pos.x, y = pos.y }
+        if pos.GetXY then p.x, p.y = pos:GetXY() end
+        if IsPosition(p) then return p end
+    end)
+    return ok and point or nil
+end
+
+local ORIGIN_TOLERANCE = 0.005
+
+--- Route to the nearest service of the given type asynchronously across frames.
 -- @param serviceType string e.g. "AUCTION_HOUSE"
 function SR:RouteToNearest(serviceType)
     L = QR.L
-    local bestLoc = self:FindNearest(serviceType)
-    if not bestLoc then
+    self:CancelServiceRouting()
+    local locations = self:GetLocations(serviceType)
+    if #locations == 0 then
         QR:Print(string_format("|cFFFF6600QuickRoute:|r %s",
             L and L["DEST_SEARCH_NO_RESULTS"] or "No matching destinations"))
-        return
+        return false
     end
 
-    if QR.POIRouting then
-        local serviceName = self:GetServiceName(serviceType)
-        local cityName = self:GetCityName(bestLoc)
-        local title = string_format("%s (%s)", serviceName, cityName)
-        QR.POIRouting:RouteToMapPosition(bestLoc.mapID, bestLoc.x, bestLoc.y)
-        if QR.DestinationSearch then
-            QR.DestinationSearch:SetSearchText(title)
+    local generation = self._serviceGeneration
+    local closes = QR.MainFrame and QR.MainFrame.closeCount
+    local index, bestLoc, bestCost, bestResult = 1, nil, nil, nil
+    local origin, restarts = ReadPlayerOrigin(), 0
+
+    local function Step()
+        if generation ~= SR._serviceGeneration then return end
+        local current = ReadPlayerOrigin()
+        if origin and current then
+            local moved = origin.mapID ~= current.mapID
+                or math_abs(origin.x - current.x) > ORIGIN_TOLERANCE
+                or math_abs(origin.y - current.y) > ORIGIN_TOLERANCE
+            if moved then
+                restarts = restarts + 1
+                if restarts <= 2 then
+                    origin, index, bestLoc, bestCost, bestResult = current, 1, nil, nil, nil
+                end
+            end
         end
+        if index > #locations then
+            if not bestLoc then
+                QR:Print(string_format("|cFFFF6600QuickRoute:|r %s",
+                    L and L["DEST_SEARCH_NO_RESULTS"] or "No matching destinations"))
+                return
+            end
+            if QR.POIRouting then
+                local serviceName = self:GetServiceName(serviceType)
+                local cityName = self:GetCityName(bestLoc)
+                local title = string_format("%s (%s)", serviceName, cityName)
+                QR.POIRouting:RouteToMapPosition(
+                    bestLoc.mapID, bestLoc.x, bestLoc.y, closes, bestResult, title, "service"
+                )
+                if QR.DestinationSearch and QR.DestinationSearch.SetSearchText then
+                    QR.DestinationSearch:SetSearchText(title)
+                end
+            end
+            return
+        end
+        local loc, cost, result = SR:FindNearestLocation({ locations[index] })
+        if loc and (not bestCost or cost < bestCost) then
+            bestLoc, bestCost, bestResult = loc, cost, result
+        end
+        index = index + 1
+        C_Timer.After(0, Step)
     end
+    C_Timer.After(0, Step)
+    return true
+end
+
+function SR:CancelServiceRouting()
+    self._serviceGeneration = (self._serviceGeneration or 0) + 1
 end
 
 --- Find service type by slash alias
@@ -400,30 +459,17 @@ function SR:FindNearestCurrencyVendorAsync(currencyID, callback, kind)
     local generation = self._currencyGeneration
     local locations = LocationsFor(self, currencyID, kind)
     local index, bestLoc, bestCost, bestResult = 1
-    local function ReadOrigin()
-        if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil end
-        local mapID = C_Map.GetBestMapForUnit("player")
-        if not IsFinite(mapID) or mapID <= 0 then return nil end
-        local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-        if not pos then return nil end
-        local point = { mapID = mapID, x = pos.x, y = pos.y }
-        if pos.GetXY then point.x, point.y = pos:GetXY() end
-        if IsPosition(point) then return point end
-    end
-    local function SafeOrigin()
-        local ok, point = pcall(ReadOrigin)
-        return ok and point or nil
-    end
-    local origin, restarts = SafeOrigin(), 0
+    local origin, restarts = ReadPlayerOrigin(), 0
     local function CalculateOne()
         if generation ~= SR._currencyGeneration then return end
-        local current = SafeOrigin()
+        local current = ReadPlayerOrigin()
         if not origin or not current then
             callback(nil, nil, nil, "position_unavailable")
             return
         end
         local moved = origin.mapID ~= current.mapID
-            or math_abs(origin.x - current.x) > 0.001 or math_abs(origin.y - current.y) > 0.001
+            or math_abs(origin.x - current.x) > ORIGIN_TOLERANCE
+            or math_abs(origin.y - current.y) > ORIGIN_TOLERANCE
         if moved then
             restarts = restarts + 1
             if restarts > 2 then
@@ -453,7 +499,7 @@ function SR:FindNearestCurrencyVendorAsync(currencyID, callback, kind)
     C_Timer.After(0, CalculateOne)
 end
 
---- Route by currency ID or exact localized name; ambiguous partial names fail.
+--- Route by currency ID, exact localized name, or unique substring match.
 -- kind "seller" routes to the nearest merchant seen selling the currency.
 function SR:RouteToCurrency(query, kind)
     if kind == "seller" then return self:RouteToCurrencySeller(query) end
@@ -462,8 +508,22 @@ function SR:RouteToCurrency(query, kind)
     local currencyID = tonumber(query)
     if not currencyID and type(query) == "string" then
         local name = string_lower(query):match("^%s*(.-)%s*$")
-        for _, currency in ipairs(self:GetKnownCurrencies(true)) do
-            if string_lower(currency.name) == name then currencyID = currency.currencyID; break end
+        if name ~= "" then
+            local known = self:GetKnownCurrencies(true)
+            for _, currency in ipairs(known) do
+                if string_lower(currency.name) == name then currencyID = currency.currencyID; break end
+            end
+            if not currencyID then
+                local matches = {}
+                for _, currency in ipairs(known) do
+                    if string_lower(currency.name):find(name, 1, true) then
+                        matches[#matches + 1] = currency.currencyID
+                    end
+                end
+                if #matches == 1 then
+                    currencyID = matches[1]
+                end
+            end
         end
     end
     if not currencyID or #self:GetCurrencyLocations(currencyID) == 0 then
@@ -473,11 +533,11 @@ function SR:RouteToCurrency(query, kind)
         QR:Print(QR.L["CURRENCY_VENDOR_NONE"])
         return false
     end
-    QR:Print(QR.L["CALCULATING"])
+    QR:Log("INFO", "Routing to currency vendor: " .. tostring(currencyID))
     -- Taken before the vendor search, which spans frames: a window the player
     -- closes while it runs stays closed when the route arrives.
     local closes = QR.MainFrame and QR.MainFrame.closeCount
-    self:FindNearestCurrencyVendorAsync(currencyID, function(loc, _, _, reason)
+    self:FindNearestCurrencyVendorAsync(currencyID, function(loc, _, bestResult, reason)
         if not loc then
             QR:Print(QR.L[reason == "position_changed" and "CURRENCY_VENDOR_MOVED"
                 or reason == "vendor_unavailable" and "CURRENCY_VENDOR_NONE"
@@ -485,10 +545,10 @@ function SR:RouteToCurrency(query, kind)
             return
         end
         if QR.POIRouting then
-            -- Recalculate the selected vendor from the player's current state.
-            QR.POIRouting:RouteToMapPosition(loc.mapID, loc.x, loc.y, closes)
-            if QR.DestinationSearch then
-                QR.DestinationSearch:SetSearchText(loc.name .. " — " .. GetCurrencyName(currencyID))
+            local title = loc.name .. " — " .. GetCurrencyName(currencyID)
+            QR.POIRouting:RouteToMapPosition(loc.mapID, loc.x, loc.y, closes, bestResult, title, "currency")
+            if QR.DestinationSearch and QR.DestinationSearch.SetSearchText then
+                QR.DestinationSearch:SetSearchText(title)
             end
             QR:Print(QR.L[loc.source == "merchant" and "CURRENCY_VENDOR_OBSERVED" or "CATALOG_LOCATION"])
         end
@@ -505,9 +565,9 @@ function SR:RouteToCurrencySeller(currencyID)
         QR:Print(QR.L["CURRENCY_SELLER_NONE"])
         return false
     end
-    QR:Print(QR.L["CALCULATING"])
+    QR:Log("INFO", "Routing to currency seller: " .. tostring(currencyID))
     local closes = QR.MainFrame and QR.MainFrame.closeCount
-    self:FindNearestCurrencyVendorAsync(currencyID, function(loc, _, _, reason)
+    self:FindNearestCurrencyVendorAsync(currencyID, function(loc, _, bestResult, reason)
         if not loc then
             QR:Print(QR.L[reason == "position_changed" and "CURRENCY_VENDOR_MOVED"
                 or reason == "vendor_unavailable" and "CURRENCY_SELLER_NONE"
@@ -515,9 +575,10 @@ function SR:RouteToCurrencySeller(currencyID)
             return
         end
         if QR.POIRouting then
-            QR.POIRouting:RouteToMapPosition(loc.mapID, loc.x, loc.y, closes)
-            if QR.DestinationSearch then
-                QR.DestinationSearch:SetSearchText(loc.name .. " — " .. GetCurrencyName(currencyID))
+            local title = loc.name .. " — " .. GetCurrencyName(currencyID)
+            QR.POIRouting:RouteToMapPosition(loc.mapID, loc.x, loc.y, closes, bestResult, title, "currency")
+            if QR.DestinationSearch and QR.DestinationSearch.SetSearchText then
+                QR.DestinationSearch:SetSearchText(title)
             end
             QR:Print(QR.L[loc.source == "merchant" and "CURRENCY_VENDOR_OBSERVED" or "CURRENCY_SOURCE_LISTED"])
         end

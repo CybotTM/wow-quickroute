@@ -2,7 +2,7 @@
 ## Title: QuickRoute
 ## Notes: Estimates fast routes to destinations using known teleports, portals and transports
 ## Author: Sebastian Mendel
-## Version: 1.23.2
+## Version: 1.24.0
 ## SavedVariables: QuickRouteDB
 ## OptionalDeps: TomTom
 ## X-Category: Map
@@ -20,7 +20,9 @@ Localization.lua
 
 # Utils
 Utils\Colors.lua
+Utils\Defaults.lua
 Utils\WindowFactory.lua
+Utils\Chrome.lua
 Utils\PlayerInfo.lua
 
 # Data
@@ -58,15 +60,12 @@ Modules\TeleportPanel.lua
 Modules\SecureButtons.lua
 Modules\UI.lua
 Modules\RouteTracker.lua
-Modules\RouteHelp.lua
 Modules\MinimapButton.lua
-Modules\MiniTeleportPanel.lua
-Modules\MapSidebar.lua
-Modules\MapTeleportButton.lua
+Modules\WorldMapIntegration.lua
+Modules\ContextMenus.lua
 Modules\QuestTeleportButtons.lua
 Modules\POIRouting.lua
 Modules\DungeonData.lua
-Modules\DungeonPicker.lua
 Modules\DestinationCatalog.lua
 Modules\DestinationSearch.lua
 Modules\ServiceRouter.lua
@@ -75,7 +74,6 @@ Modules\PhasePanel.lua
 Modules\EncounterJournalButton.lua
 Modules\Abundance.lua
 Modules\CurrencyPopupButton.lua
-Modules\SettingsHeader.xml
 Modules\SettingsHeader.lua
 Modules\SettingsPanel.lua
 Modules\TargetIdentity.lua

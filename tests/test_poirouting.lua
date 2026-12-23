@@ -219,8 +219,8 @@ T:run("RouteToMapPosition: a click with the window closed still opens it", funct
         QR.MainFrame:Hide()
         QR.POIRouting:RouteToMapPosition(84, 0.5, 0.5)
         drain()
-        t:assertTrue(QR.MainFrame.isShowing,
-            "the answer opens the window, isShowing=" .. tostring(QR.MainFrame.isShowing))
+        t:assertTrue(QR.UI:IsRouteVisible(),
+            "the answer opens the route surface, visible=" .. tostring(QR.UI:IsRouteVisible()))
     end)
 end)
 
@@ -381,6 +381,8 @@ end)
 
 T:run("OnMapClick: ignores RightButton without Ctrl", function(t)
     resetState()
+    local savedMod = QR.db and QR.db.mapClickModifier
+    if QR.db then QR.db.mapClickModifier = "ctrl-right" end
     local routeCalled = false
     local origRoute = QR.POIRouting.RouteToMapPosition
     QR.POIRouting.RouteToMapPosition = function(self, ...)
@@ -397,10 +399,13 @@ T:run("OnMapClick: ignores RightButton without Ctrl", function(t)
 
     _G.IsControlKeyDown = origIsCtrl
     QR.POIRouting.RouteToMapPosition = origRoute
+    if QR.db then QR.db.mapClickModifier = savedMod end
 end)
 
 T:run("OnMapClick: routes on Ctrl+RightButton with valid cursor", function(t)
     resetState()
+    local savedMod = QR.db and QR.db.mapClickModifier
+    if QR.db then QR.db.mapClickModifier = "ctrl-right" end
     local routeMapID, routeX, routeY = nil, nil, nil
     local origRoute = QR.POIRouting.RouteToMapPosition
     QR.POIRouting.RouteToMapPosition = function(self, mapID, x, y)
@@ -428,10 +433,13 @@ T:run("OnMapClick: routes on Ctrl+RightButton with valid cursor", function(t)
     _G.IsControlKeyDown = origIsCtrl
     WorldMapFrame.GetNormalizedCursorPosition = nil
     QR.POIRouting.RouteToMapPosition = origRoute
+    if QR.db then QR.db.mapClickModifier = savedMod end
 end)
 
 T:run("OnMapClick: handles missing GetNormalizedCursorPosition gracefully", function(t)
     resetState()
+    local savedMod = QR.db and QR.db.mapClickModifier
+    if QR.db then QR.db.mapClickModifier = "ctrl-right" end
     local routeCalled = false
     local origRoute = QR.POIRouting.RouteToMapPosition
     QR.POIRouting.RouteToMapPosition = function(self, ...)
@@ -450,10 +458,13 @@ T:run("OnMapClick: handles missing GetNormalizedCursorPosition gracefully", func
 
     _G.IsControlKeyDown = origIsCtrl
     QR.POIRouting.RouteToMapPosition = origRoute
+    if QR.db then QR.db.mapClickModifier = savedMod end
 end)
 
 T:run("OnMapClick: rejects out-of-range coordinates", function(t)
     resetState()
+    local savedMod = QR.db and QR.db.mapClickModifier
+    if QR.db then QR.db.mapClickModifier = "ctrl-right" end
     local routeCalled = false
     local origRoute = QR.POIRouting.RouteToMapPosition
     QR.POIRouting.RouteToMapPosition = function(self, ...)
@@ -475,6 +486,7 @@ T:run("OnMapClick: rejects out-of-range coordinates", function(t)
     _G.IsControlKeyDown = origIsCtrl
     WorldMapFrame.GetNormalizedCursorPosition = nil
     QR.POIRouting.RouteToMapPosition = origRoute
+    if QR.db then QR.db.mapClickModifier = savedMod end
 end)
 
 T:run("OnMapClick: handles nil WorldMapFrame.GetMapID gracefully", function(t)
@@ -702,6 +714,8 @@ end)
 
 T:run("RegisterDungeonPinHook: Ctrl+RightClick triggers routing", function(t)
     resetState()
+    local savedMod = QR.db and QR.db.mapClickModifier
+    if QR.db then QR.db.mapClickModifier = "ctrl-right" end
 
     -- Set up DungeonData with a test instance
     local origDungeonData = QR.DungeonData
@@ -749,6 +763,7 @@ T:run("RegisterDungeonPinHook: Ctrl+RightClick triggers routing", function(t)
     _G.DungeonEntrancePinMixin = origMixin
     QR.POIRouting.RouteToMapPosition = origRoute
     QR.DungeonData = origDungeonData
+    if QR.db then QR.db.mapClickModifier = savedMod end
 end)
 
 T:run("RegisterDungeonPinHook: ignores non-RightButton clicks", function(t)

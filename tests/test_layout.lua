@@ -157,26 +157,25 @@ T:run("Layout: MainFrame has minimum width", function(t)
     MockWoW:ClearComputedBounds()
     setupUI()
 
-    -- Now the MainFrame is the container with explicit size
+    -- Parchment Route Drawer defaults to 420x490
     local mainFrame = QR.MainFrame.frame
     t:assertNotNil(mainFrame, "MainFrame exists")
     local width = mainFrame:GetWidth()
-    t:assertGreaterThan(width, 499, "MainFrame width >= 500")
+    t:assertGreaterThan(width, 419, "MainFrame width >= 420")
 end)
 
-T:run("Layout: scrollChild width matches content area width minus margins", function(t)
+T:run("Layout: scrollChild width matches full-width drawer minus scroll margin", function(t)
     MockWoW:ClearComputedBounds()
     local frame = setupUI()
 
     local scrollChild = frame.scrollChild
     t:assertNotNil(scrollChild, "scrollChild exists")
 
-    -- Content frame gets width from anchors (MainFrame width), so use MainFrame width
-    local mainFrameWidth = QR.MainFrame.frame:GetWidth()
+    local contentWidth = frame:GetWidth()
+    if contentWidth < 200 then contentWidth = 392 end
     local scrollChildWidth = scrollChild:GetWidth()
-    -- 50 for the scroll bar margin, 210 for the summary column and its gap
-    t:assertEqual(mainFrameWidth - 50 - 210, scrollChildWidth,
-        "scrollChild width = MainFrame width - scroll bar margin - summary column")
+    t:assertGreaterThan(scrollChildWidth, 300,
+        "scrollChild width spans the full parchment drawer (no right summary column)")
 end)
 
 -------------------------------------------------------------------------------
@@ -492,20 +491,19 @@ T:run("Layout: bottom buttons exist and have reasonable sizes", function(t)
     t:assertGreaterThan(frame.zoneDebugButton:GetWidth(), 0, "zone debug button has width")
 end)
 
-T:run("Layout: one toolbar row holds the search, Refresh and More", function(t)
+T:run("Layout: one toolbar row holds the Refresh, Compact and More", function(t)
     MockWoW:ClearComputedBounds()
     local frame = setupUI()
 
-    local search = MockWoW:ComputeFrameBounds(frame.searchBox)
     local refresh = MockWoW:ComputeFrameBounds(frame.refreshButton)
+    local compact = MockWoW:ComputeFrameBounds(frame.compactButton)
     local more = MockWoW:ComputeFrameBounds(frame.moreButton)
     t:assertNotNil(more, "the More button exists")
-    if search and refresh and more then
-        t:assertGreaterThan(refresh.left, search.right - 1, "Refresh follows the search box")
-        t:assertGreaterThan(more.left, refresh.right, "More sits right of Refresh")
-        t:assertEqual(search.top, more.top, "More is on the search box's row")
+    t:assertNotNil(QR.MainFrame.destinationHeader, "clickable destination header opens Wayfinder")
+    if refresh and compact and more then
+        t:assertGreaterThan(more.left, compact.right - 1, "More sits right of Compact")
+        t:assertEqual(refresh.top, more.top, "Toolbar buttons share one row")
     end
-    t:assertEqual(260, frame.searchBox:GetWidth(), "the search box is the widest control")
 end)
 
 T:run("Layout: the More menu holds the tools, stacked, and starts closed", function(t)

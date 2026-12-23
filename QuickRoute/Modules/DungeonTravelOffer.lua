@@ -53,9 +53,17 @@ end
 --- Resolve the journal instance an accepted application is for.
 -- @param resultID number The search result the application belongs to
 -- @return number|nil journalInstanceID
+local function IsPublicNumber(val)
+    return not (issecretvalue and issecretvalue(val)) and type(val) == "number" and val == val
+end
+
+local function IsPublicString(val)
+    return not (issecretvalue and issecretvalue(val)) and type(val) == "string"
+end
+
 function Offer:ResolveInstance(resultID)
     local lfg = _G.C_LFGList
-    if not lfg or type(resultID) ~= "number" then return nil end
+    if not lfg or not IsPublicNumber(resultID) then return nil end
     local info = Call(lfg.GetSearchResultInfo, resultID)
     if type(info) ~= "table" or type(info.activityIDs) ~= "table" then return nil end
     -- More than one activity is more than one possible destination. Offering
@@ -65,13 +73,14 @@ function Offer:ResolveInstance(resultID)
         return nil
     end
     local activityID = info.activityIDs[1]
+    if not IsPublicNumber(activityID) then return nil end
     local activity = Call(lfg.GetActivityInfoTable, activityID)
     if type(activity) ~= "table" then return nil end
     local gameMapID = activity.mapID
-    if type(gameMapID) == "number" then
+    if IsPublicNumber(gameMapID) then
         local journal = _G.C_EncounterJournal
         local converted = journal and Call(journal.GetInstanceForGameMap, gameMapID)
-        if type(converted) == "number" then
+        if IsPublicNumber(converted) then
             local instance = QR.DungeonData and QR.DungeonData:GetInstance(converted)
             if instance then
                 -- The success path is logged as well as the failure, because
@@ -93,9 +102,113 @@ function Offer:ResolveInstance(resultID)
     return nil
 end
 
+--- Create or return the 320px combat-paused travel toast.
+function Offer:ShowToast(instance, pending)
+    if not instance then return nil end
+    local L = QR.L or {}
+    if not self.toast then
+        local toast
+        if QR.Chrome and QR.Chrome.CreateHudStrip then
+            toast = QR.Chrome.CreateHudStrip({
+                name = "QuickRouteDungeonOfferToast",
+                width = 320,
+                height = 56,
+                frameStrata = "HIGH",
+                movable = false,
+                unmanaged = true,
+            })
+        else
+            local tmpl = _G.BackdropTemplateMixin and "BackdropTemplate" or nil
+            toast = CreateFrame("Frame", "QuickRouteDungeonOfferToast", _G.UIParent, tmpl)
+            toast:SetSize(320, 56)
+            toast:SetFrameStrata("HIGH")
+        end
+        toast:ClearAllPoints()
+        toast:SetPoint("TOP", _G.UIParent, "TOP", 0, -90)
+
+        local title = toast:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOPLEFT", toast, "TOPLEFT", 12, -10)
+        title:SetPoint("TOPRIGHT", toast, "TOPRIGHT", -12, -10)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        if title.SetMaxLines then title:SetMaxLines(1) end
+        toast.title = title
+
+        local routeLabel = L["DUNGEON_OFFER_TOAST_ROUTE"] or "Route Here"
+        local routeBtn = QR.CreateModernButton(toast, 96, 22)
+        routeBtn:SetText(routeLabel)
+        local routeW = 96
+        if routeBtn.GetFontString and routeBtn:GetFontString() and routeBtn:GetFontString().GetStringWidth then
+            routeW = math.max(96, (routeBtn:GetFontString():GetStringWidth() or 0) + 20)
+        end
+        routeBtn:SetSize(routeW, 22)
+        routeBtn:SetPoint("BOTTOMLEFT", toast, "BOTTOMLEFT", 12, 8)
+        routeBtn:SetScript("OnClick", function()
+            Offer:HideToast()
+            Offer:Route()
+        end)
+        routeBtn:SetScript("OnEnter", function(owner)
+            if GameTooltip then
+                GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
+                GameTooltip:SetText(routeLabel, 1, 0.82, 0)
+                GameTooltip:AddLine(L["DUNGEON_OFFER_ROUTE_TT"] or "Calculate shortest route to this dungeon entrance", 0.85, 0.85, 0.85, true)
+                GameTooltip:Show()
+            end
+        end)
+        routeBtn:SetScript("OnLeave", GameTooltip_Hide)
+        toast.routeBtn = routeBtn
+
+        local dismissLabel = L["DISMISS"] or "Dismiss"
+        local dismissBtn = QR.CreateModernButton(toast, 74, 22)
+        dismissBtn:SetText(dismissLabel)
+        local dismissW = 74
+        if dismissBtn.GetFontString and dismissBtn:GetFontString() and dismissBtn:GetFontString().GetStringWidth then
+            dismissW = math.max(74, (dismissBtn:GetFontString():GetStringWidth() or 0) + 20)
+        end
+        dismissBtn:SetSize(dismissW, 22)
+        dismissBtn:SetPoint("LEFT", routeBtn, "RIGHT", 8, 0)
+        dismissBtn:SetScript("OnClick", function()
+            Offer:HideToast()
+        end)
+        dismissBtn:SetScript("OnEnter", function(owner)
+            if GameTooltip then
+                GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
+                GameTooltip:SetText(dismissLabel, 1, 0.82, 0)
+                GameTooltip:AddLine(L["DUNGEON_OFFER_DISMISS_TT"] or "Hide this travel prompt", 0.85, 0.85, 0.85, true)
+                GameTooltip:Show()
+            end
+        end)
+        dismissBtn:SetScript("OnLeave", GameTooltip_Hide)
+        toast.dismissBtn = dismissBtn
+
+        self.toast = toast
+    end
+
+    local safeName = QR.EscapeUI and QR.EscapeUI(tostring(instance.name)) or tostring(instance.name)
+    self.toast.title:SetText("|cFFFFD100" .. safeName .. "|r  " .. (L["DUNGEON_OFFER_READY_SHORT"] or "— Ready to travel"))
+    self.toast._ttl = 15
+    self.toast:SetScript("OnUpdate", function(f, elapsed)
+        if _G.InCombatLockdown and _G.InCombatLockdown() then return end
+        f._ttl = (f._ttl or 15) - elapsed
+        if f._ttl <= 0 then
+            Offer:HideToast()
+        end
+    end)
+    self.toast:Show()
+    return self.toast
+end
+
+function Offer:HideToast()
+    if self.toast then
+        self.toast:SetScript("OnUpdate", nil)
+        self.toast:Hide()
+    end
+end
+
 --- Record an offer and tell the player it is available.
 -- @param journalInstanceID number
 function Offer:Present(journalInstanceID, resultID)
+    if QR.db and QR.db.showDungeonOffer == false then return false end
     local instance = QR.DungeonData and QR.DungeonData:GetInstance(journalInstanceID)
     if not (instance and instance.zoneMapID and instance.x and instance.y) then return false end
     -- A refused clear is a decision about the group the player has already
@@ -141,7 +254,10 @@ function Offer:Present(journalInstanceID, resultID)
             self.holdsDetour = true
         end
     end
-    QR:Print(string.format(QR.L["DUNGEON_OFFER_READY"], tostring(instance.name)))
+    self:ShowToast(instance, self.pending)
+    local link = string.format("|cFF00FF00|Haddon:QuickRoute:offer|h[%s]|h|r",
+        string.format(QR.L["DUNGEON_OFFER_ROUTE"] or "Route to %s", tostring(instance.name)))
+    QR:Print(string.format(QR.L["DUNGEON_OFFER_READY"], link))
     if QR.UI and QR.UI.RefreshDungeonOffer then QR.UI:RefreshDungeonOffer() end
     return true
 end
@@ -255,6 +371,7 @@ function Offer:Clear()
     self.pending = nil
     self.clearWhenFree = nil
     self.holdsDetour = nil
+    self:HideToast()
     if QR.UI and QR.UI.RefreshDungeonOffer then QR.UI:RefreshDungeonOffer() end
     return true
 end
@@ -274,7 +391,7 @@ function Offer:InsideOfferedInstance()
     -- ends or the player routes elsewhere, never by an unrelated loading
     -- screen.
     local ok, currentName = pcall(_G.GetInstanceInfo)
-    if not ok or type(currentName) ~= "string" then return false end
+    if not ok or not IsPublicString(currentName) then return false end
     return currentName == instance.name
 end
 
@@ -282,7 +399,7 @@ function Offer:Initialize()
     if self.frame then return end
     local frame = CreateFrame("Frame")
     for _, event in ipairs({ "LFG_LIST_APPLICATION_STATUS_UPDATED", "PLAYER_ENTERING_WORLD", "GROUP_LEFT" }) do
-        frame:RegisterEvent(event)
+        pcall(frame.RegisterEvent, frame, event)
     end
     frame:SetScript("OnEvent", function(_, event, resultID, status)
         if event == "PLAYER_ENTERING_WORLD" then
@@ -297,6 +414,7 @@ function Offer:Initialize()
             if self.pending then self:Clear() end
             return
         end
+        if not IsPublicString(status) or not IsPublicNumber(resultID) then return end
         if status == "declined" or status == "cancelled" or status == "timedout" then
             -- Only for the application this offer came from. A player who
             -- applied to several groups otherwise lost the offer for the group
@@ -312,6 +430,24 @@ function Offer:Initialize()
     -- A clear refused because another source held the journey had no second
     -- chance: every trigger is one-shot, so the offer and its detour stayed for
     -- the session. When the journey comes back, try again.
+    -- Official Retail hyperlink dispatch (EventRegistry SetItemRef) with Forever hooksecurefunc fallback
+    if not self._linkRegistered then
+        self._linkRegistered = true
+        if _G.EventRegistry and _G.EventRegistry.RegisterCallback then
+            _G.EventRegistry:RegisterCallback("SetItemRef", function(_, link)
+                if link == "addon:QuickRoute:offer" then
+                    Offer:Route()
+                end
+            end, Offer)
+        elseif type(_G.hooksecurefunc) == "function" and _G.SetItemRef then
+            _G.hooksecurefunc("SetItemRef", function(link)
+                if link == "addon:QuickRoute:offer" then
+                    Offer:Route()
+                end
+            end)
+        end
+    end
+
     if QR.Journey and QR.Journey.OnRelease then
         QR.Journey:OnRelease(function()
             if not self.pending then return end

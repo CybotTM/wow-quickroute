@@ -39,6 +39,8 @@ globals = {
 
     -- WoW API namespaces
     "C_AddOns",
+    "C_AreaPoiInfo",
+    "C_CVar",
     "C_XMLUtil",
     "C_Map",
     "C_Container",
@@ -48,9 +50,14 @@ globals = {
     "C_QuestLog",
     "C_ToyBox",
     "C_Texture",
-    -- Blizzard_SharedXML nine-slice helpers (the Quick Teleports wooden frame)
+    -- Blizzard_SharedXML nine-slice & menu/scroll helpers
     "NineSliceUtil",
     "NineSliceLayouts",
+    "Menu",
+    "MenuUtil",
+    "ScrollUtil",
+    "EventRegistry",
+    "EditModeManagerFrame",
     "C_Timer",
     "C_TaxiMap",
     "C_TaskQuest",
@@ -90,6 +97,13 @@ globals = {
     "IsInInstance",
     "IsAtBank",
     "IsControlKeyDown",
+    "IsShiftKeyDown",
+    "IsAltKeyDown",
+    "GetCVarBool",
+    "GetMinimapShape",
+    "UIErrorsFrame",
+    "ERR_NOT_IN_COMBAT",
+    "HideUIPanel",
     "PlayerHasToy",
     "InCombatLockdown",
     "GetLocale",
@@ -130,6 +144,8 @@ globals = {
     -- Encounter Journal globals
     "EncounterJournal",
     "EncounterJournal_DisplayInstance",
+    "EncounterJournal_DisplayEncounter",
+    "EJ_ContentTab_Select",
     "EJ_GetNumTiers",
     "EJ_SelectTier",
     "EJ_GetInstanceByIndex",
@@ -180,10 +196,17 @@ globals = {
     "SLASH_QRDIAG1",
     "SLASH_QRDATA1",
 
-    -- Addon compartment functions (referenced in TOC)
+    -- Addon compartment & keybinding functions (referenced in TOC / Bindings.xml)
     "QuickRoute_OnAddonCompartmentClick",
     "QuickRoute_OnAddonCompartmentEnter",
     "QuickRoute_OnAddonCompartmentLeave",
+    "QuickRoute_OpenWayfinder",
+    "QuickRoute_ToggleAtlas",
+    "QuickRoute_ToggleTracker",
+    "BINDING_HEADER_QUICKROUTE",
+    "BINDING_NAME_QUICKROUTE_OPEN_WAYFINDER",
+    "BINDING_NAME_QUICKROUTE_TOGGLE_ATLAS",
+    "BINDING_NAME_QUICKROUTE_TOGGLE_TRACKER",
 }
 
 -- Read-only globals

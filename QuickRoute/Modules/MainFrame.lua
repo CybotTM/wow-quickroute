@@ -1,419 +1,365 @@
 -- MainFrame.lua
--- Unified container window with portrait header, tab bar, and content switching.
--- Hosts Route (UI.lua) and Teleport Inventory (TeleportPanel.lua) as tab content.
+-- Route Details Drawer (420 x max 500 Parchment Drawer) and facade for Main window API.
 local ADDON_NAME, QR = ...
 
--- Cache frequently-used globals for performance
-local math_max = math.max
+local pairs, ipairs, type, tostring, pcall = pairs, ipairs, type, tostring, pcall
 local table_insert = table.insert
+local string_format = string.format
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
+local GameTooltip = _G.GameTooltip
+local GameTooltip_Hide = _G.GameTooltip_Hide
+local C_Timer = _G.C_Timer
 
 -------------------------------------------------------------------------------
--- MainFrame Module
+-- MainFrame Module (Route Details Drawer)
 -------------------------------------------------------------------------------
 QR.MainFrame = {
     frame = nil,
-    isShowing = false,
     activeTab = "route",
-    tabs = {},           -- { route = tabButton, teleports = tabButton }
-    contentFrames = {},  -- { route = frame, teleports = frame }
-    subtitle = nil,      -- FontString from portrait header
-    header = nil,        -- { portrait, title, subtitle } from CreatePortraitHeader
-    initialized = false,
+    isShowing = false,
     wasShowingBeforeCombat = false,
-    -- How many times the window has been closed. A search that finishes on a
-    -- later frame compares it against the count taken when it started, so a
-    -- window closed in between is not opened again by the answer.
+    initialized = false,
     closeCount = 0,
 }
 
 local MainFrame = QR.MainFrame
 
--- Localization shorthand
-local L
+local FRAME_WIDTH = 440
+local FRAME_HEIGHT = 490
+local HEADER_BAR_HEIGHT = 36
 
--- Constants
--- 820 is the width the teleport cards were designed at: three columns of
--- 254px cards. At the former 500 the same cards fell into one column.
-local FRAME_WIDTH = 820
-local FRAME_HEIGHT = 550
-local HEADER_HEIGHT = 52
-local TAB_HEIGHT = 28
-local PADDING = 10
-
--------------------------------------------------------------------------------
--- Frame Creation
--------------------------------------------------------------------------------
-
---- Create the main container frame
+--- Create the 440x490 parchment Route Details Drawer.
 function MainFrame:CreateFrame()
-    if self.frame then
-        return self.frame
-    end
+    if self.frame then return self.frame end
 
-    L = QR.L
-
-    -- Calculate width based on localized title (same logic as TeleportPanel)
-    local titleStr = L["TELEPORT_INVENTORY"] or "Teleport Inventory"
-    local frameWidth = math_max(FRAME_WIDTH, (#titleStr * 8) + 100)
-
-    -- Create the main frame with backdrop
-    local frame = CreateFrame("Frame", "QuickRouteMainFrame", UIParent, "BackdropTemplate")
-    frame:SetSize(frameWidth, FRAME_HEIGHT)
-    -- Native settings/panels use HIGH; secondary dialogs remain above this.
-    frame:SetFrameStrata("HIGH")
-
-    -- Restore saved position or use default
-    local db = QR.db or {}
-    if QR.IsValidWindowPosition(db.mainFramePoint, db.mainFrameRelPoint, db.mainFrameX, db.mainFrameY) then
-        frame:SetPoint(db.mainFramePoint, UIParent, db.mainFrameRelPoint, db.mainFrameX, db.mainFrameY)
+    local L = QR.L or {}
+    local frame
+    if QR.Chrome and QR.Chrome.CreateParchmentDrawer then
+        frame = QR.Chrome.CreateParchmentDrawer({
+            name = "QuickRouteMainFrame",
+            width = FRAME_WIDTH,
+            height = FRAME_HEIGHT,
+            title = L["ADDON_TITLE"] or "QuickRoute",
+            saveKey = "mainFrame",
+            frameStrata = "HIGH",
+        })
     else
-        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        local tmpl = _G.BackdropTemplateMixin and "BackdropTemplate" or nil
+        frame = CreateFrame("Frame", "QuickRouteMainFrame", _G.UIParent, tmpl)
+        frame:SetSize(FRAME_WIDTH, FRAME_HEIGHT)
+        frame:SetPoint("CENTER")
+        frame:SetFrameStrata("HIGH")
+        frame:Hide()
     end
 
-    -- Movable / draggable
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        if QR.db then
-            local point, _, relPoint, x, y = self:GetPoint()
-            QR.db.mainFramePoint = point
-            QR.db.mainFrameRelPoint = relPoint
-            QR.db.mainFrameX = x
-            QR.db.mainFrameY = y
+    local content = frame.Content or frame
+
+    -- Clickable Destination Header Bar (opens Wayfinder Spotlight)
+    local destBtn = CreateFrame("Button", nil, content)
+    destBtn:SetHeight(HEADER_BAR_HEIGHT)
+    destBtn:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -2)
+    destBtn:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -2)
+
+    local destBg = destBtn:CreateTexture(nil, "BACKGROUND")
+    destBg:SetAllPoints()
+    destBg:SetColorTexture(0.14, 0.11, 0.08, 0.88)
+
+    local destHl = destBtn:CreateTexture(nil, "HIGHLIGHT")
+    destHl:SetAllPoints()
+    destHl:SetColorTexture(0.75, 0.60, 0.22, 0.16)
+
+    local searchIcon = destBtn:CreateTexture(nil, "ARTWORK")
+    searchIcon:SetSize(16, 16)
+    searchIcon:SetPoint("LEFT", destBtn, "LEFT", 8, 0)
+    if QR.Chrome then
+        QR.Chrome:ApplyVerifiedAtlas(searchIcon, "common-search-magnifyingglass",
+            "Interface\\Common\\UI-Searchbox-Icon", false)
+    end
+
+    local atlasQuickBtn = CreateFrame("Button", nil, destBtn)
+    atlasQuickBtn:SetSize(22, 22)
+    atlasQuickBtn:SetPoint("RIGHT", destBtn, "RIGHT", -6, 0)
+    local atlasTex = atlasQuickBtn:CreateTexture(nil, "ARTWORK")
+    atlasTex:SetAllPoints()
+    if QR.Chrome then
+        local applied = QR.Chrome:ApplyVerifiedAtlas(atlasTex, "dashboard-panel-homestone-teleport-button",
+            "Interface\\Icons\\INV_Misc_Rune_01", false)
+        if not applied then QR.CropIcon(atlasTex) end
+    else
+        QR.CropIcon(atlasTex)
+    end
+    local atlasHl = atlasQuickBtn:CreateTexture(nil, "HIGHLIGHT")
+    atlasHl:SetAllPoints()
+    atlasHl:SetColorTexture(1, 1, 1, 0.25)
+    atlasQuickBtn:SetScript("OnClick", function()
+        if QR.PlayUISound and SOUNDKIT then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+        if QR.TeleportPanel and QR.TeleportPanel.Show then
+            QR.TeleportPanel:Show("drawer-atlas-btn")
         end
     end)
-    frame:SetClampedToScreen(true)
-    frame:RegisterEvent("UI_SCALE_CHANGED")
-    frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
-    frame:SetScript("OnEvent", function(self)
-        QR.FitWindowScale(self, QR.db and QR.db.windowScale or 1)
-    end)
-
-    -- ESC to close
-    table_insert(UISpecialFrames, "QuickRouteMainFrame")
-
-    -- Sync isShowing when hidden by any means (ESC, frame:Hide(), etc.) and
-    -- give the secure overlay buttons back.
-    --
-    -- The buttons are SecureActionButtonTemplate frames parented to UIParent,
-    -- not to this window, so hiding the window does not hide them: they stayed
-    -- on screen and kept their slots in the 60-button pool until the next
-    -- refresh, which for a window closed with ESC never comes. Releasing here
-    -- covers ESC and the close button with one path.
-    --
-    -- OnHide also fires when an ancestor is hidden -- Alt+Z, a cinematic --
-    -- and that is not a close: the window comes back on its own, without
-    -- MainFrame:Show() or SetActiveTab() running, so releasing there returned
-    -- an empty window. IsShown() is still true in that case, because this
-    -- frame's own shown state never changed.
-    frame:SetScript("OnHide", function(self)
-        if self:IsShown() then
-            return
-        end
-        -- ESC and anything else that hides the frame directly bypass Hide(),
-        -- so the trace records the close here; a Hide() call names itself.
-        if QR.Diagnostics and QR.Diagnostics.TraceWindow then
-            QR.Diagnostics:TraceWindow("onhide", nil, MainFrame._hideReason or "frame-hidden")
-        end
-        MainFrame._hideReason = nil
-        MainFrame.isShowing = false
-        MainFrame.closeCount = MainFrame.closeCount + 1
-        MainFrame:ReleaseTabContent()
-    end)
-
-    -- Opaque reading surface; the tooltip background texture carries alpha.
-    frame:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        tile = true,
-        tileSize = 16,
-        edgeSize = 16,
-        insets = { left = 4, right = 4, top = 4, bottom = 4 }
-    })
-    frame:SetBackdropColor(0.08, 0.08, 0.1, 1)
-
-    -- Portrait header
-    self.header = QR.CreatePortraitHeader(frame, {
-        icon = QR.LOGO_PATH,
-        title = L["ADDON_TITLE"] or "QuickRoute",
-    })
-    self.subtitle = self.header.subtitle
-
-    -- Close button (modern flat style, same as CreateStandardWindow)
-    local closeButton = CreateFrame("Button", nil, frame, "BackdropTemplate")
-    closeButton:SetSize(22, 22)
-    closeButton:SetPoint("TOPRIGHT", -4, -4)
-    closeButton:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    closeButton:SetBackdropColor(0, 0, 0, 0)
-
-    local closeTxt = closeButton:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    closeTxt:SetPoint("CENTER", 0, 0)
-    closeTxt:SetText("\195\151")  -- multiplication sign (×)
-    closeTxt:SetTextColor(0.6, 0.6, 0.6)
-
-    if closeButton.HookScript then
-        closeButton:HookScript("OnEnter", function(self)
-            self:SetBackdropColor(0.6, 0.15, 0.15, 0.8)
-            closeTxt:SetTextColor(1, 1, 1)
-            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetText(CLOSE or "Close")
-            QR.AddTooltipBranding(GameTooltip)
+    atlasQuickBtn:SetScript("OnEnter", function(owner)
+        if GameTooltip then
+            GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+            GameTooltip:SetText(L["TOOLTIP_TELEPORT_ATLAS"] or "Open Teleport Atlas")
             GameTooltip:Show()
-        end)
-        closeButton:HookScript("OnLeave", function(self)
-            self:SetBackdropColor(0, 0, 0, 0)
-            closeTxt:SetTextColor(0.6, 0.6, 0.6)
-            GameTooltip_Hide()
+        end
+    end)
+    atlasQuickBtn:SetScript("OnLeave", GameTooltip_Hide)
+    frame.atlasButton = atlasQuickBtn
+
+    local subtitle = destBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    subtitle:SetPoint("LEFT", searchIcon, "RIGHT", 6, 0)
+    subtitle:SetPoint("RIGHT", atlasQuickBtn, "LEFT", -6, 0)
+    subtitle:SetJustifyH("LEFT")
+    subtitle:SetWordWrap(false)
+    subtitle:SetTextColor(1.0, 0.85, 0.30, 1)
+    subtitle:SetText(L["CLICK_CHOOSE_DESTINATION"] or "Click to choose destination...")
+    self.subtitle = subtitle
+    frame.subtitle = subtitle
+
+    destBtn:SetScript("OnClick", function()
+        if QR.PlayUISound and SOUNDKIT then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+        if QR.DestinationSearch and QR.DestinationSearch.Show then
+            QR.DestinationSearch:Show(destBtn)
+        end
+    end)
+    destBtn:SetScript("OnEnter", function(owner)
+        if GameTooltip then
+            GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
+            GameTooltip:SetText(subtitle:GetText() or L["TAB_ROUTE"] or "Route")
+            GameTooltip:AddLine(L["WAYFINDER_HINT"] or "Click to search cities, dungeons, quests, or services (/qr to)", 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end
+    end)
+    destBtn:SetScript("OnLeave", GameTooltip_Hide)
+    self.destinationHeader = destBtn
+
+    -- Route content container inside drawer below destination header
+    local routeContent = CreateFrame("Frame", nil, content)
+    routeContent:SetPoint("TOPLEFT", destBtn, "BOTTOMLEFT", 0, -4)
+    routeContent:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -4, 4)
+    routeContent:Show()
+    self.routeContent = routeContent
+
+    -- Close handler bookkeeping
+    if frame.CloseButton then
+        frame.CloseButton:SetScript("OnClick", function()
+            if QR.PlayUISound and SOUNDKIT then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_CLOSE) end
+            MainFrame:Hide("close-button")
         end)
     end
-
-    closeButton:SetScript("OnClick", function()
-        PlaySound(SOUNDKIT.IG_MAINMENU_CLOSE)
-        MainFrame:Hide("close-button")
+    frame:HookScript("OnHide", function()
+        if frame.IsShown and frame:IsShown() then return end
+        local hideReason = MainFrame._hideReason or "frame-hidden"
+        MainFrame._hideReason = nil
+        local fromHide = MainFrame._fromHide
+        MainFrame._fromHide = nil
+        if MainFrame.isShowing or hideReason ~= "frame-hidden" then
+            if QR.Diagnostics and QR.Diagnostics.TraceWindow then
+                QR.Diagnostics:TraceWindow("onhide", MainFrame.activeTab, hideReason)
+            end
+            MainFrame.isShowing = false
+            if not fromHide and hideReason ~= "combat" then
+                MainFrame.closeCount = (MainFrame.closeCount or 0) + 1
+            end
+            MainFrame.wasShowingBeforeCombat = false
+            MainFrame:ReleaseTabContent()
+        end
     end)
-
-    -- Tab bar at bottom
-    self.tabs = QR.CreateTabBar(frame, {
-        { key = "route",     label = L["TAB_ROUTE"] or "Route" },
-        { key = "teleports", label = L["TAB_TELEPORTS"] or "Teleports" },
-    }, function(tabKey)
-        MainFrame:SetActiveTab(tabKey)
-    end)
-
-    -- Content area frames (between header and tab bar)
-    local routeContent = CreateFrame("Frame", "QuickRouteContentRoute", frame)
-    routeContent:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_HEIGHT)
-    routeContent:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, TAB_HEIGHT + 2)
-    routeContent:Hide()
-    self.contentFrames.route = routeContent
-
-    local teleportContent = CreateFrame("Frame", "QuickRouteContentTeleports", frame)
-    teleportContent:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_HEIGHT)
-    teleportContent:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, TAB_HEIGHT + 2)
-    teleportContent:Hide()
-    self.contentFrames.teleports = teleportContent
-
-    -- Hide initially
-    frame:Hide()
 
     self.frame = frame
+    self.activeTab = "route"
     return frame
 end
 
--------------------------------------------------------------------------------
--- Tab Switching
--------------------------------------------------------------------------------
-
---- Set the active tab and update visuals
--- @param tabName string "route" or "teleports"
+--- Keep SetActiveTab compatibility for tests and callers.
 function MainFrame:SetActiveTab(tabName)
-    if not self.frame then return end
-    self.activeTab = tabName
-
-    -- Show/hide content frames
-    for name, contentFrame in pairs(self.contentFrames) do
-        if name == tabName then
-            contentFrame:Show()
-        else
-            contentFrame:Hide()
-        end
+    if tabName == "teleports" and QR.TeleportPanel and QR.TeleportPanel.CreateFrame then
+        self.activeTab = "route"
+        QR.TeleportPanel:Show("tab-forward")
+        return
     end
-
-    -- Update tab button styles
-    QR.UpdateTabBarState(self.tabs, tabName)
-
-    -- The help explains the route tab; it does not stay over the Teleports tab.
-    if tabName ~= "route" and QR.RouteHelp and QR.RouteHelp.isShowing then QR.RouteHelp:Hide() end
-
-    -- Update subtitle and refresh content for the active tab
-    if tabName == "teleports" then
-        if self.subtitle then
-            self.subtitle:SetText(L["TELEPORT_INVENTORY"] or "Teleport Inventory")
-        end
-        if QR.TeleportPanel and QR.TeleportPanel.initialized then
-            QR.PlayerInventory:ScanAll()
-            QR.TeleportPanel:RefreshList()
-        end
-    elseif tabName == "route" then
-        -- Trigger route refresh to update subtitle + content
-        if QR.UI and QR.UI.initialized then
-            QR.UI:RefreshRoute()
-        elseif self.subtitle then
-            self.subtitle:SetText(L["TAB_ROUTE"] or "Route")
-        end
-    end
-
-    -- Save preference
-    if QR.db then
-        QR.db.activeTab = tabName
+    self.activeTab = "route"
+    if self.routeContent then self.routeContent:Show() end
+    if QR.UI and QR.UI.frame then
+        QR.UI.frame:Show()
+        QR.UI:RefreshRoute()
     end
 end
 
---- Get the content frame for a specific tab
--- @param tabName string "route" or "teleports"
--- @return Frame The content frame
+--- Provide content container for UI (and compatibility fallback for teleports callers).
 function MainFrame:GetContentFrame(tabName)
-    return self.contentFrames[tabName]
+    if tabName ~= "route" and tabName ~= "teleports" then return nil end
+    if not self.frame then self:CreateFrame() end
+    if tabName == "teleports" then
+        if not self.teleportFallback then
+            self.teleportFallback = CreateFrame("Frame", nil, self.frame)
+            self.teleportFallback:Hide()
+        end
+        return self.teleportFallback
+    end
+    return self.routeContent
 end
 
--------------------------------------------------------------------------------
--- Show/Hide/Toggle
--------------------------------------------------------------------------------
+--- Check whether this show reason should open the compact Live Travel Strip
+-- instead of the full parchment Route Details Drawer.
+function MainFrame:RoutesGoToTracker(reason)
+    if self.isShowing then
+        return false
+    end
+    if not (QR.RouteTracker and QR.RouteTracker:GetMode() == QR.RouteTracker.MODE_COMPACT) then
+        return false
+    end
+    if not reason then return false end
+    if reason:match("^waypoint%-auto") or reason == "poi-routing"
+        or reason == "slash-qr" or reason == "slash-qr-service"
+        or reason == "minimap-left" or reason == "quest-button" then
+        return true
+    end
+    return false
+end
 
---- Show the main frame, optionally switching to a specific tab
--- @param tabName string|nil "route" or "teleports" (nil = use last active)
--- @param reason string|nil Who asked, for the diagnostic trace
+--- Show the Route Details Drawer (or route automatic requests to the Live Travel Strip).
 function MainFrame:Show(tabName, reason)
     if QR.Diagnostics and QR.Diagnostics.TraceWindow then
-        QR.Diagnostics:TraceWindow("show", tabName, reason)
+        QR.Diagnostics:TraceWindow("show", tabName or "route", reason)
     end
-    if not self.initialized then
-        self:Initialize()
+    if tabName == "teleports" then
+        if QR.TeleportPanel and QR.TeleportPanel.Show then
+            QR.TeleportPanel:Show(reason or "mainframe-teleports")
+        end
+        return
     end
-    if not self.frame then
-        self:CreateFrame()
-    end
-
-    local tab = tabName or self.activeTab or "route"
-
-    -- In compact mode a route request opens the tracker, not the window. The
-    -- route is still calculated: the hidden window's route tab does it and
-    -- hands the result to the tracker. The Teleports tab, the tracker's own
-    -- "Window" button and screenshots still open the window.
-    if tab == "route" and self:RoutesGoToTracker(reason) then
-        self:SetActiveTab("route")
-        QR.RouteTracker:Show()
-        if QR.UI and QR.UI.displayedResult and not (QR.UI.isCalculating) then
-            QR.RouteTracker:Update(QR.UI.displayedResult)
+    if self:RoutesGoToTracker(reason) then
+        if QR.RouteTracker then
+            QR.RouteTracker:Show(true)
+            if QR.UI and QR.UI.RefreshRoute then
+                QR.UI:RefreshRoute()
+            end
         end
         return
     end
 
-    QR.FitWindowScale(self.frame, QR.db and QR.db.windowScale or 1)
-    self.frame:Show()
+    if not self.frame then self:CreateFrame() end
+    if QR.RouteTracker and QR.RouteTracker.isShowing and reason == "tracker-expand" then
+        QR.RouteTracker:Hide("tracker-expand")
+    end
+
     self.isShowing = true
-    self:SetActiveTab(tab)  -- SetActiveTab handles content refresh + subtitle
-    if tab == "route" and QR.RouteHelp then QR.RouteHelp:ShowIfNew() end
+    self.wasShowingBeforeCombat = false
+    self.activeTab = "route"
+    if QR.FitWindowScale and QR.db and QR.db.windowScale then
+        QR.FitWindowScale(self.frame, QR.db.windowScale)
+    end
+    self.frame:Show()
+
+    if QR.UI and QR.UI.frame then
+        QR.UI.frame:Show()
+        QR.UI:RefreshRoute()
+    end
 end
 
---- Whether a request for the route tab goes to the compact tracker.
--- @param reason string|nil Who asked; the tracker's "Window" button and
---   screenshots always get the window
--- @return boolean
-function MainFrame:RoutesGoToTracker(reason)
-    return QR.RouteTracker ~= nil and QR.RouteTracker:GetMode() == QR.RouteTracker.MODE_COMPACT
-        and reason ~= "switch-window" and reason ~= "screenshot"
-end
-
---- Release the secure buttons held by whichever tab is showing.
--- Outside combat only. The secure visibility driver hides the overlay buttons
--- during combat; their owning tab releases/rebuilds them after lockdown ends.
+--- Release secure frames held inside tabs (used before combat).
 function MainFrame:ReleaseTabContent()
-    if InCombatLockdown and InCombatLockdown() then
-        return
-    end
-    if QR.UI and QR.UI.ClearStepLabels then
-        QR.UI:ClearStepLabels()
-    end
-    if QR.TeleportPanel and QR.TeleportPanel.ClearRows then
-        QR.TeleportPanel:ClearRows()
+    if QR.UI and QR.UI.ReleasePanelUseButton then QR.UI:ReleasePanelUseButton() end
+    if QR.UI and QR.UI.stepLabels then
+        for _, stepFrame in ipairs(QR.UI.stepLabels) do
+            if stepFrame.useButton and QR.SecureButtons then
+                QR.SecureButtons:ReleaseButton(stepFrame.useButton)
+                stepFrame.useButton = nil
+            end
+        end
     end
 end
 
---- Whether the window was closed after a count taken with `closeCount`, and
--- is still closed.
--- For an answer that arrives frames after it was asked for: a window the player
--- closed in the meantime stays closed. A window that was already closed when
--- the count was taken may still be opened, because the player asked for the
--- route with it closed. A window closed and opened again in the meantime is
--- open, and the answer belongs in it: skipping it there left the reopened
--- window on the old destination, or on "Calculating..." when the answer had
--- already replaced the reopened window's own search.
--- @param count number|nil The value of `closeCount` when the request started
--- @return boolean
 function MainFrame:ClosedSince(count)
-    return count ~= nil and self.closeCount ~= count and not self.isShowing
+    if self.isShowing or (QR.RouteTracker and QR.RouteTracker.isShowing) then
+        return false
+    end
+    return (self.closeCount or 0) > (count or 0)
 end
 
---- Hide the main frame
--- @param reason string|nil Who asked, for the diagnostic trace
+--- Hide the Route Details Drawer.
 function MainFrame:Hide(reason)
     if QR.Diagnostics and QR.Diagnostics.TraceWindow then
-        QR.Diagnostics:TraceWindow("hide", nil, reason)
+        QR.Diagnostics:TraceWindow("hide", self.activeTab, reason)
     end
-    if self.frame then
-        self._hideReason = reason or "unspecified"
-        self.frame:Hide()
-        self._hideReason = nil
+    self.wasShowingBeforeCombat = false
+    if reason ~= "combat" then
+        self.closeCount = (self.closeCount or 0) + 1
     end
     self.isShowing = false
-    self.wasShowingBeforeCombat = false
+    self:ReleaseTabContent()
+    if QR.RouteTracker and QR.RouteTracker.isShowing and reason ~= "switch-compact" then
+        QR.RouteTracker:Hide(reason or "mainframe-hide")
+    end
+    if self.frame and self.frame.IsShown and self.frame:IsShown() then
+        self._hideReason = reason or "hide"
+        self._fromHide = true
+        self.frame:Hide()
+        self._hideReason = nil
+        self._fromHide = nil
+    elseif self.frame then
+        self.frame:Hide()
+    end
 end
 
---- Toggle the main frame, optionally targeting a specific tab
--- @param tabName string|nil "route" or "teleports"
--- @param reason string|nil Who asked, for the diagnostic trace
+--- Toggle route view (Live Travel Strip in compact mode, Drawer in window mode).
 function MainFrame:Toggle(tabName, reason)
-    if (tabName or self.activeTab or "route") == "route" and not self.isShowing
-        and self:RoutesGoToTracker(reason) then
-        if QR.RouteTracker.isShowing then QR.RouteTracker:Hide() else self:Show("route", reason) end
+    if QR.Diagnostics and QR.Diagnostics.TraceWindow then
+        QR.Diagnostics:TraceWindow("toggle", tabName or self.activeTab, reason)
+    end
+    if tabName == "teleports" then
+        if QR.TeleportPanel and QR.TeleportPanel.Toggle then
+            QR.TeleportPanel:Toggle(reason)
+        end
         return
     end
     if self.isShowing then
-        -- If showing the same tab, hide; if different tab, switch
-        if tabName and tabName ~= self.activeTab then
-            if QR.Diagnostics and QR.Diagnostics.TraceWindow then
-                QR.Diagnostics:TraceWindow("switch", tabName, reason)
+        self:Hide(reason or "toggle")
+        return
+    end
+    if self:RoutesGoToTracker(reason or "slash-qr") then
+        if QR.RouteTracker then
+            if QR.RouteTracker.isShowing then
+                QR.RouteTracker:Hide()
+            else
+                QR.RouteTracker:Show()
+                if QR.UI and QR.UI.displayedResult then
+                    QR.RouteTracker:Update(QR.UI.displayedResult)
+                elseif QR.UI then
+                    QR.UI:RefreshRoute()
+                end
             end
-            self:SetActiveTab(tabName)  -- SetActiveTab handles content refresh + subtitle
-        else
-            self:Hide(reason)
         end
+        return
+    end
+    if self.isShowing then
+        self:Hide(reason or "toggle")
     else
-        self:Show(tabName, reason)
+        self:Show("route", reason or "toggle")
     end
 end
 
--------------------------------------------------------------------------------
--- Initialization
--------------------------------------------------------------------------------
-
---- Initialize the MainFrame module
+--- Initialize the MainFrame module.
 function MainFrame:Initialize()
-    if self.initialized then
-        return
-    end
+    if self.initialized then return end
     self.initialized = true
-
-    L = QR.L
 
     self:CreateFrame()
 
-    -- Keep both the header and bottom tabs reachable at the preferred scale.
-    QR.FitWindowScale(self.frame, QR.db and QR.db.windowScale or 1)
-
-    -- Restore last active tab
-    if QR.db and QR.db.activeTab then
-        self.activeTab = QR.db.activeTab
-    end
-
-    -- Register combat callbacks via centralized manager
+    -- No automatic combat reopen: release secure actions cleanly on combat enter,
+    -- dim any locked teleport steps without closing player's drawer or auto-popping after.
     QR:RegisterCombatCallback(
-        function()  -- enter combat
+        function()
             if MainFrame.isShowing then
-                MainFrame:Hide("combat-enter")
-                MainFrame.wasShowingBeforeCombat = true  -- Set after Hide() since Hide() resets this
+                MainFrame:ReleaseTabContent()
             end
         end,
-        function()  -- leave combat
-            if MainFrame.wasShowingBeforeCombat then
-                MainFrame.wasShowingBeforeCombat = false
-                MainFrame:Show(nil, "combat-leave")
+        function()
+            if MainFrame.isShowing and QR.UI then
+                QR.UI:OnCombatEnd()
             end
         end
     )

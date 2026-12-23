@@ -1,378 +1,730 @@
--------------------------------------------------------------------------------
 -- RouteTracker.lua
--- The compact view of a route (design F of 2026-11-17): a small block on the
--- screen, like Blizzard's objective tracker, with the current step, its one
--- action and the steps ahead grouped by continent. "Window" switches back to
--- the full route window. The block keeps its own position, apart from the
--- window's.
--------------------------------------------------------------------------------
-
+-- Live Travel Strip: compact, Blizzard-native HUD strip that replaces the
+-- full Route Drawer as the default in-world routing surface.
 local ADDON_NAME, QR = ...
 
+local pairs, ipairs, type, tostring, pcall = pairs, ipairs, type, tostring, pcall
+local math_max, math_min, math_floor = math.max, math.min, math.floor
 local string_format = string.format
 local table_insert = table.insert
+local CreateFrame = CreateFrame
+local InCombatLockdown = InCombatLockdown
+local GameTooltip = _G.GameTooltip
+local GameTooltip_Hide = _G.GameTooltip_Hide
+local C_Timer = _G.C_Timer
+
+local WIDTH = 288
+local PAD = 10
+local HEADER_H = 22
+local ACTION_SIZE = 32
+local STEP_H = 40
+local NEXT_H = 18
+local BANNER_H = 26
+local MESSAGE_H = 24
+local ARRIVAL_FADE_DELAY = 3.0
+
+local MODE_WINDOW = "window"
+local MODE_COMPACT = "compact"
 
 local RouteTracker = {
+    frame = nil,
     isShowing = false,
-    lines = {},      -- FontStrings on screen
-    linePool = {},
+    result = nil,
+    currentIndex = nil,
+    destination = nil,
+    actionOverlay = nil,
+    banners = {},
+    nextRows = {},
+    _arrivalGen = 0,
 }
 QR.RouteTracker = RouteTracker
+RouteTracker.MODE_WINDOW = MODE_WINDOW
+RouteTracker.MODE_COMPACT = MODE_COMPACT
 
-local L
-local C = QR.Colors
-
-local WIDTH = 270
-local PADDING = 8
-local LINE_GAP = 3
-local ACTION_SIZE = 28
-local MAX_AHEAD = 5          -- steps listed after the current one
-local NAV_ICON_PATH = "Interface\\Icons\\INV_Misc_Map_01"
-
-local MODE_WINDOW, MODE_COMPACT = "window", "compact"
-RouteTracker.MODE_WINDOW, RouteTracker.MODE_COMPACT = MODE_WINDOW, MODE_COMPACT
-
--------------------------------------------------------------------------------
--- Mode
--------------------------------------------------------------------------------
-
---- Which view a route request opens: the window or this tracker.
--- @return string "window" or "compact"
+--- Current route presentation mode ("compact" = Live Travel Strip, "window" = Route Drawer).
 function RouteTracker:GetMode()
-    return QR.db and QR.db.routeViewMode == MODE_COMPACT and MODE_COMPACT or MODE_WINDOW
+    return (QR.db and QR.db.routeViewMode == MODE_WINDOW) and MODE_WINDOW or MODE_COMPACT
 end
 
---- Switch to the tracker: the window closes, the tracker shows the route.
+--- Switch default route display to the Live Travel Strip and show it.
 function RouteTracker:SwitchToCompact()
     if QR.db then QR.db.routeViewMode = MODE_COMPACT end
     if QR.MainFrame and QR.MainFrame.isShowing then QR.MainFrame:Hide("switch-compact") end
     self:Show()
-    if QR.UI and QR.UI.displayedResult then
-        self:Update(QR.UI.displayedResult)
+    if QR.UI and QR.UI.RefreshRoute then
+        QR.UI:RefreshRoute()
     end
 end
 
---- Switch to the window: the tracker closes, the window opens on the route.
+--- Switch to the parchment Route Details Drawer and open it.
 function RouteTracker:SwitchToWindow()
     if QR.db then QR.db.routeViewMode = MODE_WINDOW end
-    self:Hide()
-    if QR.MainFrame then QR.MainFrame:Show("route", "switch-window") end
+    self:Hide("tracker-expand")
+    if QR.MainFrame then QR.MainFrame:Show("route", "tracker-expand") end
 end
 
--------------------------------------------------------------------------------
--- Frame
--------------------------------------------------------------------------------
-
-local function SavePosition(frame)
-    if not QR.db then return end
-    local point, _, relPoint, x, y = frame:GetPoint()
-    QR.db.trackerPoint, QR.db.trackerRelPoint, QR.db.trackerX, QR.db.trackerY = point, relPoint, x, y
+--- Compute dynamic anchor left of ObjectiveTrackerFrame without colliding.
+function RouteTracker:ApplyAnchor(frame)
+    frame = frame or self.frame
+    if not frame or not frame.ClearAllPoints or not _G.UIParent then return end
+    frame:ClearAllPoints()
+    local pos = QR.db and QR.db.trackerPosition
+    if type(pos) == "table" and pos.point and QR.IsValidWindowPosition
+        and QR.IsValidWindowPosition(pos.point, pos.relPoint or pos.point, pos.x, pos.y) then
+        frame:SetPoint(pos.point, _G.UIParent, pos.relPoint or pos.point, pos.x, pos.y)
+        return
+    end
+    local objTracker = _G.ObjectiveTrackerFrame
+    local uiParent = _G.UIParent
+    if objTracker and objTracker.IsShown and objTracker:IsShown() and objTracker.GetLeft then
+        local ok, left = pcall(objTracker.GetLeft, objTracker)
+        local pWidth = uiParent.GetWidth and uiParent:GetWidth() or 1024
+        if ok and not (issecretvalue and issecretvalue(left)) and not (issecretvalue and issecretvalue(pWidth))
+            and type(left) == "number" and left > WIDTH + 48 then
+            local rightOffset = left - pWidth - 20
+            frame:SetPoint("TOPRIGHT", uiParent, "TOPRIGHT", math_min(-24, rightOffset), -210)
+            return
+        end
+    end
+    frame:SetPoint("TOPRIGHT", uiParent, "TOPRIGHT", -24, -210)
 end
 
-local function SmallButton(parent, text, width)
-    local button = QR.CreateModernButton(parent, width, 20)
-    button:SetText(text)
-    return button
+local function CreateIconButton(parent, atlasName, fallbackTex, size, tooltipText, onClick)
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(size, size)
+    local tex = btn:CreateTexture(nil, "ARTWORK")
+    tex:SetAllPoints()
+    if QR.Chrome then
+        QR.Chrome:ApplyVerifiedAtlas(tex, atlasName, fallbackTex, false)
+    elseif fallbackTex then
+        tex:SetTexture(fallbackTex)
+    end
+    local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.22)
+    btn:SetScript("OnClick", onClick)
+    btn:SetScript("OnEnter", function(owner)
+        if GameTooltip then
+            GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+            GameTooltip:SetText(tooltipText)
+            GameTooltip:Show()
+        end
+    end)
+    btn:SetScript("OnLeave", GameTooltip_Hide)
+    return btn
 end
 
---- Build the tracker frame once.
 function RouteTracker:CreateFrame()
     if self.frame then return self.frame end
-    L = QR.L
-
-    local frame = CreateFrame("Frame", "QuickRouteTracker", UIParent, "BackdropTemplate")
-    frame:SetSize(WIDTH, 80)
-    frame:SetFrameStrata("MEDIUM")
-    frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    frame:SetBackdropColor(0, 0, 0, 0.35)
-    local db = QR.db or {}
-    if QR.IsValidWindowPosition(db.trackerPoint, db.trackerRelPoint, db.trackerX, db.trackerY) then
-        frame:SetPoint(db.trackerPoint, UIParent, db.trackerRelPoint, db.trackerX, db.trackerY)
+    local L = QR.L or {}
+    local frame
+    if QR.Chrome and QR.Chrome.CreateHudStrip then
+        frame = QR.Chrome.CreateHudStrip({
+            name = "QuickRouteTracker",
+            width = WIDTH,
+            height = 104,
+            frameStrata = "MEDIUM",
+            movable = true,
+            defaultAnchorFn = function(f) RouteTracker:ApplyAnchor(f) end,
+        })
     else
-        -- Below the minimap, where the objective tracker starts.
-        frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -60, -260)
+        frame = CreateFrame("Frame", "QuickRouteTracker", _G.UIParent, "BackdropTemplate")
+        frame:SetSize(WIDTH, 104)
+        frame:SetFrameStrata("MEDIUM")
+        frame:Hide()
     end
-    frame:SetClampedToScreen(true)
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        SavePosition(self)
+    frame:SetScript("OnDragStop", function(f)
+        if f.StopMovingOrSizing then f:StopMovingOrSizing() end
+        if QR.db and f.GetPoint then
+            local point, _, relPoint, x, y = f:GetPoint(1)
+            if point then
+                QR.db.trackerPosition = { point = point, relPoint = relPoint, x = x, y = y }
+            end
+        end
     end)
-    frame:Hide()
 
-    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOPLEFT", frame, "TOPLEFT", PADDING, -PADDING)
-    title:SetJustifyH("LEFT")
-    frame.title = title
+    -- Top control header bar
+    local header = CreateFrame("Frame", nil, frame)
+    header:SetHeight(HEADER_H)
+    header:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -6)
+    header:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -6)
+    local headerBg = header:CreateTexture(nil, "BACKGROUND")
+    headerBg:SetAllPoints()
+    if QR.Chrome then
+        QR.Chrome:ApplyVerifiedAtlas(headerBg, "Objective-Header", nil, false)
+    end
+    headerBg:SetAlpha(0.35)
+    self.header = header
 
-    local closeButton = SmallButton(frame, "x", 20)
-    closeButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
-    closeButton:SetScript("OnClick", function()
-        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-        RouteTracker:Hide()
-    end)
-    closeButton:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText(L["TRACKER_CLOSE_TT"])
-        QR.AddTooltipBranding(GameTooltip)
-        GameTooltip:Show()
-    end)
-    closeButton:SetScript("OnLeave", GameTooltip_Hide)
-    frame.closeButton = closeButton
+    local closeBtn = CreateIconButton(header, "common-icon-redx", "Interface\\Buttons\\UI-Panel-MinimizeButton-Up",
+        16, _G.CLOSE or "Close", function() RouteTracker:Hide() end)
+    closeBtn:SetPoint("RIGHT", header, "RIGHT", 0, 0)
+    self.closeButton = closeBtn
 
-    local windowButton = SmallButton(frame, L["TRACKER_WINDOW"], (#L["TRACKER_WINDOW"] * 7) + 16)
-    windowButton:SetPoint("RIGHT", closeButton, "LEFT", -4, 0)
-    windowButton:SetScript("OnClick", function()
-        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-        RouteTracker:SwitchToWindow()
-    end)
-    windowButton:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText(L["TRACKER_WINDOW_TT"])
-        QR.AddTooltipBranding(GameTooltip)
-        GameTooltip:Show()
-    end)
-    windowButton:SetScript("OnLeave", GameTooltip_Hide)
-    frame.windowButton = windowButton
-    title:SetPoint("RIGHT", windowButton, "LEFT", -4, 0)
+    local expandBtn = CreateIconButton(header, "RedButton-Expand", "Interface\\Buttons\\UI-PlusButton-Up",
+        16, L["ROUTE_EXPAND"] or "Open Route Details Drawer", function() RouteTracker:SwitchToWindow() end)
+    expandBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+    self.expandButton = expandBtn
 
-    -- The one action of the current step: the map pin, or for a teleport the
-    -- secure overlay of its item or spell on top of it.
-    local action = CreateFrame("Button", nil, frame)
+    local refreshBtn = CreateIconButton(header, "UI-RefreshButton", nil,
+        14, L["REFRESH"] or "Refresh", function()
+            if QR.UI and QR.UI.RefreshRoute then QR.UI:RefreshRoute() end
+        end)
+    refreshBtn:SetPoint("RIGHT", expandBtn, "LEFT", -4, 0)
+    self.refreshButton = refreshBtn
+
+    local destBtn = CreateFrame("Button", nil, header)
+    destBtn:SetPoint("LEFT", header, "LEFT", 2, 0)
+    destBtn:SetPoint("RIGHT", refreshBtn, "LEFT", -4, 0)
+    destBtn:SetHeight(HEADER_H)
+    local destFS = destBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    destFS:SetPoint("TOPLEFT", destBtn, "TOPLEFT", 0, 0)
+    destFS:SetPoint("BOTTOMRIGHT", destBtn, "BOTTOMRIGHT", 0, 0)
+    destFS:SetJustifyH("LEFT")
+    destFS:SetWordWrap(false)
+    destFS:SetTextColor(1.0, 0.82, 0.20, 1)
+    destBtn:SetScript("OnClick", function()
+        if QR.DestinationSearch and QR.DestinationSearch.Show then
+            QR.DestinationSearch:Show()
+        else
+            RouteTracker:SwitchToWindow()
+        end
+    end)
+    destBtn:SetScript("OnEnter", function(owner)
+        if GameTooltip then
+            GameTooltip:SetOwner(owner, "ANCHOR_TOPLEFT")
+            GameTooltip:SetText(destFS:GetText() or L["ROUTE_NO_ACTIVE_TITLE"] or "QuickRoute")
+            GameTooltip:AddLine(L["ROUTE_CLICK_WAYFINDER"] or "Click to choose another destination", 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end
+    end)
+    destBtn:SetScript("OnLeave", GameTooltip_Hide)
+    self.destination = destFS
+    self.destinationButton = destBtn
+
+    -- Tier 1: Active Step + 32x32 Secure Action Slot
+    local stepRow = CreateFrame("Frame", nil, frame)
+    stepRow:SetHeight(STEP_H)
+    stepRow:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -6)
+    stepRow:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -6)
+    self.stepRow = stepRow
+
+    local action = CreateFrame("Button", nil, stepRow)
     action:SetSize(ACTION_SIZE, ACTION_SIZE)
-    action.icon = action:CreateTexture(nil, "ARTWORK")
-    action.icon:SetAllPoints(action)
-    action.highlight = action:CreateTexture(nil, "HIGHLIGHT")
-    action.highlight:SetAllPoints(action)
-    action.highlight:SetColorTexture(1, 1, 1, 0.15)
-    action:SetScript("OnClick", function()
-        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-        RouteTracker:SetWaypoint()
-    end)
-    action:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText(L["TOOLTIP_NAV"])
-        QR.AddTooltipBranding(GameTooltip)
+    action:SetPoint("LEFT", stepRow, "LEFT", 0, 0)
+    local actionIcon = action:CreateTexture(nil, "ARTWORK")
+    actionIcon:SetAllPoints()
+    actionIcon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+    QR.CropIcon(actionIcon)
+    local actionBorder = action:CreateTexture(nil, "BACKGROUND", nil, -1)
+    actionBorder:SetPoint("TOPLEFT", action, "TOPLEFT", -1, 1)
+    actionBorder:SetPoint("BOTTOMRIGHT", action, "BOTTOMRIGHT", 1, -1)
+    actionBorder:SetColorTexture(0.75, 0.58, 0.22, 0.55)
+    local okCD, actionCooldown = pcall(CreateFrame, "Cooldown", nil, action, "CooldownFrameTemplate")
+    if okCD and actionCooldown then
+        actionCooldown:SetAllPoints()
+    else
+        actionCooldown = nil
+    end
+    action.icon = actionIcon
+    action.cooldown = actionCooldown
+    action:SetScript("OnClick", function() RouteTracker:SetWaypoint() end)
+    action:SetScript("OnEnter", function(owner)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+        local step = RouteTracker.result and RouteTracker.currentIndex and RouteTracker.result.steps
+            and RouteTracker.result.steps[RouteTracker.currentIndex]
+        if InCombatLockdown and InCombatLockdown() then
+            GameTooltip:SetText(L["IN_COMBAT_PAUSED"] or "Paused in combat", 1, 0.65, 0.2)
+            GameTooltip:AddLine(L["TOOLTIP_SET_WAYPOINT"] or "Click to set waypoint", 0.85, 0.85, 0.85, true)
+        elseif step and (step.teleportID or step.spellID) then
+            local id = step.teleportID or step.spellID
+            local srcType = step.sourceType or (step.type == "teleport" and (step.isSpell and "spell" or "item") or "spell")
+            if srcType == "spell" and GameTooltip.SetSpellByID then
+                GameTooltip:SetSpellByID(id)
+            elseif GameTooltip.SetItemByID then
+                GameTooltip:SetItemByID(id)
+            else
+                GameTooltip:SetText(step.label or step.action or L["TELEPORT"] or "Teleport")
+            end
+            if QR.AddEquippableTooltipHint then
+                QR.AddEquippableTooltipHint(GameTooltip, id)
+            end
+            GameTooltip:AddLine(L["TRACKER_CLICK_CAST"] or "Click to use teleport or set waypoint", 0.7, 0.9, 0.7)
+        else
+            GameTooltip:SetText(L["WAYPOINT_SET_BUTTON"] or "Set Waypoint")
+            GameTooltip:AddLine(L["TOOLTIP_SET_WAYPOINT"] or "Place map waypoint for this step", 0.85, 0.85, 0.85)
+        end
         GameTooltip:Show()
     end)
     action:SetScript("OnLeave", GameTooltip_Hide)
-    action:Hide()
-    frame.action = action
+    action:Show()
+    self.actionButton = action
+
+    local progressFS = stepRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    progressFS:SetPoint("TOPLEFT", action, "TOPRIGHT", 8, 0)
+    progressFS:SetPoint("TOPRIGHT", stepRow, "TOPRIGHT", 0, 0)
+    progressFS:SetJustifyH("LEFT")
+    progressFS:SetTextColor(0.55, 0.85, 0.72, 1)
+    self.progress = progressFS
+
+    local currentFS = stepRow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    currentFS:SetPoint("TOPLEFT", progressFS, "BOTTOMLEFT", 0, -2)
+    currentFS:SetPoint("BOTTOMRIGHT", stepRow, "BOTTOMRIGHT", 0, 0)
+    currentFS:SetJustifyH("LEFT")
+    currentFS:SetJustifyV("TOP")
+    currentFS:SetWordWrap(true)
+    self.currentText = currentFS
+
+    -- Tier 2: Upcoming Step Peek + Remaining Count
+    local nextFS = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    nextFS:SetHeight(NEXT_H)
+    nextFS:SetPoint("TOPLEFT", stepRow, "BOTTOMLEFT", 0, -4)
+    nextFS:SetPoint("TOPRIGHT", stepRow, "BOTTOMRIGHT", 0, -4)
+    nextFS:SetJustifyH("LEFT")
+    nextFS:SetWordWrap(false)
+    nextFS:SetTextColor(0.72, 0.72, 0.72, 1)
+    self.nextStepText = nextFS
+
+    -- Conditional Banner Container (Multi-Stop / Zidormi / Detour / Combat)
+    local bannerFrame = CreateFrame("Button", nil, frame)
+    bannerFrame:SetHeight(BANNER_H)
+    bannerFrame:SetPoint("TOPLEFT", nextFS, "BOTTOMLEFT", 0, -4)
+    bannerFrame:SetPoint("TOPRIGHT", nextFS, "BOTTOMRIGHT", 0, -4)
+    local bannerBg = bannerFrame:CreateTexture(nil, "BACKGROUND")
+    bannerBg:SetAllPoints()
+    bannerBg:SetColorTexture(0.24, 0.17, 0.05, 0.80)
+    local bannerText = bannerFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    bannerText:SetPoint("LEFT", bannerFrame, "LEFT", 6, 0)
+    bannerText:SetPoint("RIGHT", bannerFrame, "RIGHT", -6, 0)
+    bannerText:SetJustifyH("LEFT")
+    bannerText:SetWordWrap(false)
+    bannerFrame.text = bannerText
+    bannerFrame:Hide()
+    self.bannerFrame = bannerFrame
+
+    -- Status / Empty / Arrival message (clickable button to open Wayfinder)
+    local msgBtn = CreateFrame("Button", nil, frame)
+    msgBtn:SetPoint("TOPLEFT", stepRow, "TOPLEFT", 0, 0)
+    msgBtn:SetPoint("TOPRIGHT", stepRow, "TOPRIGHT", 0, 0)
+    msgBtn:SetHeight(MESSAGE_H)
+    msgBtn:SetScript("OnClick", function()
+        if QR.PlayUISound and SOUNDKIT then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+        if InCombatLockdown and InCombatLockdown() then
+            QR:Print(L["CANNOT_USE_IN_COMBAT"] or "Cannot use during combat")
+            return
+        end
+        if QR.DestinationSearch and QR.DestinationSearch.Show then
+            QR.DestinationSearch:Show()
+        end
+    end)
+    msgBtn:SetScript("OnEnter", function(owner)
+        if GameTooltip then
+            GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+            GameTooltip:SetText(L["OPEN_WAYFINDER"] or "Open Wayfinder")
+            GameTooltip:Show()
+        end
+    end)
+    msgBtn:SetScript("OnLeave", GameTooltip_Hide)
+    local msgFS = msgBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    msgFS:SetPoint("TOPLEFT", msgBtn, "TOPLEFT", 0, 0)
+    msgFS:SetPoint("TOPRIGHT", msgBtn, "TOPRIGHT", 0, 0)
+    msgFS:SetJustifyH("LEFT")
+    msgFS:SetWordWrap(true)
+    msgFS:SetTextColor(0.78, 0.78, 0.78, 1)
+    msgBtn.SetText = function(_, t)
+        msgFS:SetText(t)
+        local h = math_max(MESSAGE_H, (msgFS.GetStringHeight and msgFS:GetStringHeight() or 0) + 4)
+        msgBtn:SetHeight(h)
+    end
+    msgBtn.GetText = function() return msgFS:GetText() end
+    msgBtn.GetStringHeight = function() return msgFS.GetStringHeight and msgFS:GetStringHeight() or MESSAGE_H end
+    msgBtn:Hide()
+    self.message = msgBtn
+
+    frame:HookScript("OnHide", function()
+        RouteTracker.isShowing = false
+        RouteTracker:ReleaseSecureAction()
+        if GameTooltip_Hide then GameTooltip_Hide() end
+    end)
+
+    if _G.EventRegistry and _G.EventRegistry.RegisterCallback then
+        _G.EventRegistry:RegisterCallback("EditMode.Exit", function()
+            if RouteTracker.isShowing and not (QR.db and QR.db.trackerPosition) then
+                RouteTracker:ApplyAnchor()
+            end
+        end, RouteTracker)
+    end
 
     self.frame = frame
     return frame
 end
 
--------------------------------------------------------------------------------
--- Show / Hide
--------------------------------------------------------------------------------
-
-function RouteTracker:Show()
-    self:CreateFrame()
-    self.frame:Show()
-    self.isShowing = true
+function RouteTracker:ReleaseSecureAction()
+    if self.actionOverlay and QR.SecureButtons then
+        QR.SecureButtons:ReleaseButton(self.actionOverlay)
+    end
+    self.actionOverlay = nil
+    if QR.SecureButtons and QR.SecureButtons.UpdateNextStepBinding then
+        QR.SecureButtons:UpdateNextStepBinding(nil)
+    end
 end
 
-function RouteTracker:Hide()
-    if self.frame then self.frame:Hide() end
-    self.isShowing = false
+function RouteTracker:Show(skipUpdate)
+    local frame = self:CreateFrame()
+    self:ApplyAnchor(frame)
+    self.isShowing = true
+    self._arrivalGen = (self._arrivalGen or 0) + 1
+    frame:Show()
+    if skipUpdate then return end
+    if self.result then
+        self:Update(self.result, self.currentIndex)
+    else
+        self:ShowMessage((QR.L and QR.L["NO_ACTIVE_ROUTE"]) or "No active route. Click here or press Wayfinder to pick a destination.")
+    end
+end
+
+function RouteTracker:Hide(reason)
+    local wasShowing = self.isShowing
     self:ReleaseSecureAction()
+    self.isShowing = false
+    if wasShowing and reason ~= "combat" and reason ~= "tracker-expand" then
+        if QR.MainFrame then
+            QR.MainFrame.closeCount = (QR.MainFrame.closeCount or 0) + 1
+        end
+        if QR.Diagnostics and QR.Diagnostics.TraceWindow then
+            QR.Diagnostics:TraceWindow("hide", "route", reason or "tracker-close")
+        end
+    end
+    if self.frame then self.frame:Hide() end
 end
 
 function RouteTracker:Toggle()
-    if self.isShowing then self:Hide() else self:Show() end
-end
-
--------------------------------------------------------------------------------
--- Content
--------------------------------------------------------------------------------
-
-function RouteTracker:ReleaseSecureAction()
-    if self.secureAction and QR.SecureButtons then
-        QR.SecureButtons:ReleaseButton(self.secureAction)
-    end
-    self.secureAction = nil
-end
-
-local function ReleaseLines(self)
-    for _, line in ipairs(self.lines) do
-        line:Hide()
-        line:ClearAllPoints()
-        table_insert(self.linePool, line)
-    end
-    wipe(self.lines)
-end
-
-local function AddLine(self, text, font, indent, previous, gap)
-    local line = table.remove(self.linePool)
-    if not line then
-        line = self.frame:CreateFontString(nil, "OVERLAY")
-        line:SetJustifyH("LEFT")
-        line:SetWordWrap(true)
-    end
-    line:SetFontObject(font)
-    -- A font object brings its own justification; set ours after it.
-    line:SetJustifyH("LEFT")
-    line:ClearAllPoints()
-    line:SetPoint("TOPLEFT", previous or self.frame.title, "BOTTOMLEFT", previous and 0 or indent, -(gap or LINE_GAP))
-    line:SetWidth(WIDTH - 2 * PADDING - indent - (self.reserveRight or 0))
-    line:SetText(text)
-    line:Show()
-    table_insert(self.lines, line)
-    line.indent = indent
-    return line
-end
-
---- Place a line at an indent, below the line before it.
-local function NextLine(self, text, font, indent, gap)
-    local previous = self.lines[#self.lines]
-    local line = AddLine(self, text, font, indent, nil, gap)
-    line:ClearAllPoints()
-    if previous then
-        line:SetPoint("TOPLEFT", previous, "BOTTOMLEFT", indent - (previous.indent or 0), -(gap or LINE_GAP))
+    if self.isShowing then
+        self:Hide()
     else
-        line:SetPoint("TOPLEFT", self.frame.title, "BOTTOMLEFT", indent, -(gap or LINE_GAP))
+        self:Show()
+        if QR.UI and QR.UI.displayedResult then
+            self:Update(QR.UI.displayedResult)
+        end
     end
-    return line
 end
 
---- Show a message instead of steps: no destination, no route, calculating.
--- @param text string The message
 function RouteTracker:ShowMessage(text)
-    if not self.frame then return end
+    local frame = self:CreateFrame()
     self:ReleaseSecureAction()
-    ReleaseLines(self)
-    self.result, self.currentIndex, self.currentStep = nil, nil, nil
-    self.frame.title:SetText(L["ADDON_TITLE"] or "QuickRoute")
-    self.frame.action:Hide()
-    NextLine(self, C.GRAY .. tostring(text) .. C.R, GameFontHighlightSmall, 0, 6)
+    self.result = nil
+    self.currentIndex = nil
+    if self.stepRow then self.stepRow:Hide() end
+    if self.nextStepText then self.nextStepText:Hide() end
+    if self.bannerFrame then self.bannerFrame:Hide() end
+    self.destination:SetText((QR.L and QR.L["ADDON_TITLE"]) or "QuickRoute")
+    self.message:SetText(text or "")
+    self.message:Show()
     self:Resize()
+    if QR.SecureButtons and QR.SecureButtons.SyncOverlaysNow then
+        QR.SecureButtons:SyncOverlaysNow()
+    end
+    return frame
 end
 
---- Fit the frame's height to its lines.
 function RouteTracker:Resize()
-    local height = PADDING * 2 + (self.frame.title:GetStringHeight() or 14)
-    for _, line in ipairs(self.lines) do
-        height = height + (line:GetStringHeight() or 12) + LINE_GAP + 2
-    end
-    self.frame:SetHeight(math.max(height, 48))
-end
-
---- Set the waypoint for the current step, as the row's map button does.
-function RouteTracker:SetWaypoint()
-    local step = self.currentStep
-    if not step or not QR.PathCalculator or not QR.WaypointIntegration then return end
-    local anchor = QR.PathCalculator:SelectStepAnchor(step)
-    if anchor and anchor.mapID then
-        QR.WaypointIntegration:SetTomTomWaypoint(anchor.mapID, anchor.x or 0.5, anchor.y or 0.5, anchor.title)
-    end
-end
-
---- Configure the action for the current step: a teleport's secure overlay
--- out of combat, otherwise the map pin.
-local function ConfigureAction(self, step)
-    local action = self.frame.action
-    self:ReleaseSecureAction()
-    action.icon:SetTexture(NAV_ICON_PATH)
-    if step.type == "teleport" and step.teleportID and QR.SecureButtons and not InCombatLockdown() then
-        local secure = QR.SecureButtons:GetButton()
-        if secure and QR.SecureButtons:ConfigureButton(secure, step.teleportID, step.sourceType, step.teleportData) then
-            secure:SetSize(ACTION_SIZE, ACTION_SIZE)
-            QR.SecureButtons:AttachOverlay(secure, action, nil, 0, true)
-            secure:SetAlpha(0)
-            secure:Show()
-            self.secureAction = secure
-            local icon
-            if step.sourceType == "spell" then
-                local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(step.teleportID)
-                icon = info and info.iconID
-            else
-                icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(step.teleportID)
+    if not self.frame then return end
+    local h = 12 + HEADER_H + 6
+    if self.message and self.message:IsShown() then
+        local msgH = math_max(MESSAGE_H, (self.message.GetStringHeight and self.message:GetStringHeight() or 0) + 4)
+        h = h + msgH + 14
+    else
+        h = h + STEP_H + 4
+        if self.bannerFrame then
+            self.bannerFrame:ClearAllPoints()
+            if self.nextStepText and self.nextStepText:IsShown() then
+                self.bannerFrame:SetPoint("TOPLEFT", self.nextStepText, "BOTTOMLEFT", 0, -4)
+                self.bannerFrame:SetPoint("TOPRIGHT", self.nextStepText, "BOTTOMRIGHT", 0, -4)
+            elseif self.stepRow then
+                self.bannerFrame:SetPoint("TOPLEFT", self.stepRow, "BOTTOMLEFT", 0, -4)
+                self.bannerFrame:SetPoint("TOPRIGHT", self.stepRow, "BOTTOMRIGHT", 0, -4)
             end
-            if icon then action.icon:SetTexture(icon) end
+        end
+        if self.nextStepText and self.nextStepText:IsShown() then
+            h = h + NEXT_H + 4
+        end
+        if self.bannerFrame and self.bannerFrame:IsShown() then
+            h = h + BANNER_H + 4
+        end
+        h = h + 6
+    end
+    self.frame:SetHeight(math_max(72, h))
+end
+
+function RouteTracker:SetWaypoint()
+    local result, idx = self.result, self.currentIndex
+    if not result or not result.steps or not idx then return end
+    local step = result.steps[idx]
+    if not step or not QR.WaypointIntegration then return end
+    if QR.PathCalculator and QR.PathCalculator.SelectStepAnchor then
+        local anchor = QR.PathCalculator:SelectStepAnchor(step)
+        if anchor and anchor.mapID then
+            QR.WaypointIntegration:SetTomTomWaypoint(
+                anchor.mapID, anchor.x or 0.5, anchor.y or 0.5,
+                anchor.title or step.label or step.action or result.destination
+            )
+            return
+        end
+    end
+    local x, y = step.destX, step.destY
+    if not (x and y) and step.fromMapID and step.mapID == step.fromMapID then
+        x, y = step.x, step.y
+    end
+    if not (x and y) and step.to then
+        x, y = step.to.x, step.to.y
+    end
+    local mapID = step.destMapID or (step.to and step.to.mapID) or step.mapID
+    if not mapID then return end
+    QR.WaypointIntegration:SetTomTomWaypoint(mapID, x or 0.5, y or 0.5, step.label or step.action or result.destination)
+end
+
+local function ResolveStepIcon(id, srcType, step)
+    if srcType == "spell" and C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(id)
+        if info and info.iconID then return info.iconID end
+    elseif C_Item and C_Item.GetItemIconByID then
+        local tex = C_Item.GetItemIconByID(id)
+        if tex then return tex end
+    elseif GetItemIcon then
+        local tex = GetItemIcon(id)
+        if tex then return tex end
+    end
+    if step and step.type == "portal" then
+        return "Interface\\Icons\\Spell_Arcane_PortalStormwind"
+    elseif step and (step.type == "flight" or step.type == "taxi") then
+        return "Interface\\Icons\\Ability_Mount_Gryphon_01"
+    end
+    return "Interface\\Icons\\INV_Misc_Rune_01"
+end
+
+local function ConfigureAction(self, step)
+    self:ReleaseSecureAction()
+    local btn = self.actionButton
+    if not btn then return end
+    if btn.cooldown then
+        if btn.cooldown.Clear then btn.cooldown:Clear() end
+        btn.cooldown:Hide()
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        btn.icon:SetTexture("Interface\\Icons\\INV_Misc_Key_03")
+        QR.CropIcon(btn.icon)
+        btn:SetAlpha(0.65)
+        return
+    end
+    btn:SetAlpha(1.0)
+    local isTeleport = step and (step.type == "teleport" or step.teleportID or step.spellID)
+    if isTeleport and QR.SecureButtons and (step.teleportID or step.spellID) then
+        local id = step.teleportID or step.spellID
+        local srcType = step.sourceType or (step.type == "teleport" and (step.isSpell and "spell" or "item") or "spell")
+        local secure = QR.SecureButtons:GetButton()
+        if secure and QR.SecureButtons:ConfigureButton(secure, id, srcType, step.teleportData) then
+            secure:SetSize(ACTION_SIZE, ACTION_SIZE)
+            QR.SecureButtons:AttachOverlay(secure, btn, nil, 0, true)
+            secure:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+            secure:SetAlpha(1)
+            local onEnter = btn.GetScript and btn:GetScript("OnEnter")
+            local onLeave = btn.GetScript and btn:GetScript("OnLeave")
+            if onEnter then secure:SetScript("OnEnter", function() onEnter(btn) end) end
+            if onLeave then secure:SetScript("OnLeave", onLeave) end
+            secure:Show()
+            self.actionOverlay = secure
+            btn.icon:SetTexture(ResolveStepIcon(id, srcType, step))
+            QR.CropIcon(btn.icon)
+            QR.SecureButtons:UpdateNextStepBinding(step)
+            return
         elseif secure then
             QR.SecureButtons:ReleaseButton(secure)
         end
     end
-    action:Show()
+    -- Walk / portal / flight action
+    local icon = "Interface\\Icons\\INV_Misc_Map_01"
+    if step and step.type == "portal" then
+        icon = "Interface\\Icons\\Spell_Arcane_PortalStormwind"
+    elseif step and (step.type == "flight" or step.type == "taxi") then
+        icon = "Interface\\Icons\\Ability_Mount_Gryphon_01"
+    end
+    btn.icon:SetTexture(icon)
+    QR.CropIcon(btn.icon)
+    if QR.SecureButtons then QR.SecureButtons:UpdateNextStepBinding(step) end
 end
 
---- Show a route.
--- @param result table The route result (steps, totalTime, waypoint)
--- @param currentIndex number|nil The current step; defaults to the UI's choice
--- @param groups table|nil Continent groups; built when omitted
-function RouteTracker:Update(result, currentIndex, groups)
-    if not self.frame then return end
-    local steps = result and result.steps
-    if not steps or #steps == 0 then
-        self:ShowMessage(L["SET_WAYPOINT_HINT"])
+local function RefreshBanner(self, result)
+    local banner = self.bannerFrame
+    if not banner then return end
+    local L = QR.L or {}
+
+    if InCombatLockdown and InCombatLockdown() then
+        banner.text:SetText("|cFFFF9900" .. (L["IN_COMBAT_PAUSED"] or "In combat — teleport actions locked") .. "|r")
+        banner:SetScript("OnClick", nil)
+        banner:Show()
         return
     end
-    currentIndex = currentIndex or (QR.UI and QR.UI:GetCurrentStepIndex(steps)) or 1
-    groups = groups or (QR.UI and QR.UI:BuildContinentGroups(steps)) or {}
-    self.result, self.currentIndex, self.currentStep = result, currentIndex, steps[currentIndex]
 
-    ReleaseLines(self)
-    local timeText = result.totalTime and QR.CooldownTracker:FormatTime(result.totalTime) or "--:--"
-    self.frame.title:SetText((L["ADDON_TITLE"] or "QuickRoute") .. "  ·  " .. timeText)
-    local dest = result.waypoint and result.waypoint.title
-    if dest then NextLine(self, dest, GameFontHighlight, 0, 4) end
-
-    local groupOf = {}
-    for _, group in ipairs(groups) do
-        for i = group.first, group.last do groupOf[i] = group end
-    end
-    local lastShown = math.min(#steps, currentIndex + MAX_AHEAD)
-    local shownGroup
-    for i = currentIndex, lastShown do
-        local group = groupOf[i]
-        if group and group ~= shownGroup and group.name then
-            NextLine(self, C.YELLOW .. group.name .. C.R, GameFontNormalSmall, 0, 6)
-            shownGroup = group
-        end
-        local text = QR.UI and (QR.UI:BuildStepCardTexts(steps[i])) or (steps[i].action or "")
-        if i == currentIndex then
-            self.reserveRight = ACTION_SIZE + 6
-            local line = NextLine(self, C.YELLOW .. "> " .. C.R .. text, GameFontHighlight, 0, 3)
-            self.reserveRight = nil
-            local action = self.frame.action
-            action:ClearAllPoints()
-            action:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -PADDING, 0)
-            action:SetPoint("TOP", line, "TOP", 0, 2)
-            ConfigureAction(self, steps[i])
-        else
-            NextLine(self, C.GRAY .. "- " .. text .. C.R, GameFontHighlightSmall, 10, 2)
+    -- Multi-Stop banner takes priority if active
+    local MR = QR.MultiRoute
+    if MR and MR.GetActiveProgress then
+        local stopIdx, totalStops, nextTitle = MR:GetActiveProgress()
+        if stopIdx and totalStops then
+            banner.text:SetText(string_format("|cFFFFD100%s %d/%d:|r %s",
+                L["MULTI_ROUTE_STOP"] or "Stop", stopIdx, totalStops, nextTitle or ""))
+            banner:SetScript("OnClick", function()
+                if MR.Show then MR:Show() end
+            end)
+            banner:SetScript("OnEnter", function(owner)
+                if GameTooltip then
+                    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+                    GameTooltip:SetText(L["MULTI_TITLE"] or "Multi-Stop Trip")
+                    GameTooltip:AddLine(L["TOOLTIP_CLICK_TO_OPEN"] or "Click to open Multi-Stop Trip planner", 0.85, 0.85, 0.85)
+                    GameTooltip:Show()
+                end
+            end)
+            banner:SetScript("OnLeave", GameTooltip_Hide)
+            banner:Show()
+            return
         end
     end
-    if #steps > lastShown then
-        NextLine(self, C.GRAY .. string_format(L["TRACKER_MORE_STEPS"], #steps - lastShown) .. C.R,
-            GameFontHighlightSmall, 10, 2)
+
+    -- Zidormi phase banner
+    local destMapID = result and result.waypoint and result.waypoint.mapID
+    local phases = destMapID and QR.TravelPhaseGroups and QR.TravelPhaseGroups[destMapID]
+    if phases and QR.TravelRequirements and QR.TravelRequirements.GetActivePhase then
+        local activeArt = QR.TravelRequirements:GetActivePhase(destMapID)
+        local pastArt = phases[1] and phases[1].artID
+        if activeArt and pastArt and activeArt == pastArt then
+            banner.text:SetText("|cFFFFCC00" .. (L["PHASE_WARNING"] or "Past Timeline — Visit Zidormi") .. "|r")
+            banner:SetScript("OnClick", function()
+                if QR.PhasePanel and QR.PhasePanel.Show then QR.PhasePanel:Show() end
+            end)
+            banner:SetScript("OnEnter", function(owner)
+                if GameTooltip then
+                    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+                    GameTooltip:SetText(L["PHASE_TITLE"] or "Zone Phases")
+                    GameTooltip:AddLine(L["PHASE_WARNING_TT"] or "Click to open zone phase controls & route to Zidormi", 0.85, 0.85, 0.85)
+                    GameTooltip:Show()
+                end
+            end)
+            banner:SetScript("OnLeave", GameTooltip_Hide)
+            banner:Show()
+            return
+        end
     end
-    self:Resize()
+
+    -- Detour banner
+    if QR.Journey then
+        local j = QR.Journey:Get()
+        if j and j.detour then
+            banner.text:SetText("|cFF66CCFF" .. (L["JOURNEY_DETOUR_ACTIVE"] or "Detour active — Click to resume route") .. "|r")
+            banner:SetScript("OnClick", function()
+                QR.Journey:Resume(j.source)
+                if QR.UI and QR.UI.RefreshRoute then QR.UI:RefreshRoute() end
+            end)
+            banner:Show()
+            return
+        end
+    end
+
+    banner:Hide()
 end
 
--------------------------------------------------------------------------------
--- Initialization
--------------------------------------------------------------------------------
+local function FormatDuration(seconds)
+    if not seconds or seconds <= 0 then return "" end
+    if seconds < 60 then return string_format("%ds", math_floor(seconds + 0.5)) end
+    local mins = math_floor(seconds / 60 + 0.5)
+    return string_format("%dm", math_max(1, mins))
+end
+
+function RouteTracker:Update(result, currentIndex, groups)
+    local frame = self:CreateFrame()
+    if not result or not result.steps or #result.steps == 0 then
+        local wasShowingRoute = self.result ~= nil and #(self.result.steps or {}) > 0
+        if wasShowingRoute and result and result.arrived then
+            self:ShowMessage("|cFF44FF66" .. ((QR.L and QR.L["ROUTE_ARRIVED"]) or "Arrived at destination!") .. "|r")
+            local gen = (self._arrivalGen or 0) + 1
+            self._arrivalGen = gen
+            if C_Timer and C_Timer.After then
+                C_Timer.After(ARRIVAL_FADE_DELAY, function()
+                    if RouteTracker._arrivalGen == gen and RouteTracker.isShowing and not RouteTracker.result then
+                        RouteTracker:Hide()
+                    end
+                end)
+            end
+        else
+            self:ShowMessage((QR.L and QR.L["NO_ACTIVE_ROUTE"]) or "No active route.")
+        end
+        return frame
+    end
+
+    self._arrivalGen = (self._arrivalGen or 0) + 1
+    self.result = result
+    local idx = currentIndex or 1
+    if idx < 1 then idx = 1 end
+    if idx > #result.steps then idx = #result.steps end
+    self.currentIndex = idx
+
+    if self.message then self.message:Hide() end
+    if self.stepRow then self.stepRow:Show() end
+
+    local destTitle = (result.waypoint and result.waypoint.title) or result.destination or ((QR.L and QR.L["UNKNOWN"]) or "Destination")
+    local eta = FormatDuration(result.totalTime)
+    self.destination:SetText(eta ~= "" and (destTitle .. "  |cFFBBBBBB(" .. eta .. ")|r") or destTitle)
+
+    local step = result.steps[idx]
+    local total = #result.steps
+    local stepLabel = step and (step.action or step.label or step.description) or ""
+    local stepType = step and step.type or "step"
+    self.progress:SetText(string_format("%d/%d  %s", idx, total,
+        step and step.time and step.time > 0 and ("(" .. FormatDuration(step.time) .. ")") or ""))
+    self.currentText:SetText(stepLabel ~= "" and stepLabel or tostring(stepType))
+
+    ConfigureAction(self, step)
+
+    if idx < total then
+        local nextStep = result.steps[idx + 1]
+        local nextText = (nextStep and (nextStep.action or nextStep.label)) or ""
+        local remain = total - idx
+        if remain > 1 then
+            self.nextStepText:SetText(string_format("-> %s (+%d)", nextText, remain - 1))
+        else
+            self.nextStepText:SetText("-> " .. nextText)
+        end
+        self.nextStepText:Show()
+    else
+        self.nextStepText:Hide()
+    end
+
+    RefreshBanner(self, result)
+    self:Resize()
+    if QR.SecureButtons and QR.SecureButtons.SyncOverlaysNow then
+        QR.SecureButtons:SyncOverlaysNow()
+    end
+    return frame
+end
 
 function RouteTracker:Initialize()
     if self.initialized then return end
     self.initialized = true
-    L = QR.L
-    -- A secure overlay cannot be set up in combat; the visibility driver hides
-    -- it there. Rebuild the action once combat ends.
+    self:CreateFrame()
     if QR.RegisterCombatCallback then
-        QR:RegisterCombatCallback(nil, function()
-            if RouteTracker.isShowing and RouteTracker.result then
-                RouteTracker:Update(RouteTracker.result, RouteTracker.currentIndex)
+        QR:RegisterCombatCallback(
+            function()
+                if RouteTracker.isShowing then
+                    RouteTracker:ReleaseSecureAction()
+                    RefreshBanner(RouteTracker, RouteTracker.result)
+                    RouteTracker:Resize()
+                end
+            end,
+            function()
+                if RouteTracker.isShowing and RouteTracker.result then
+                    RouteTracker:Update(RouteTracker.result, RouteTracker.currentIndex)
+                end
             end
-        end)
+        )
     end
-    if self:GetMode() == MODE_COMPACT and QR.UI and QR.UI.displayedResult then
-        self:Show()
-        self:Update(QR.UI.displayedResult)
-    end
+    QR:Debug("RouteTracker initialized")
 end

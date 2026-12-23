@@ -48,8 +48,17 @@ local function listLuaFiles(dir)
     return files
 end
 
---- No legacy allowlist needed — addon targets WoW 12.0+ (Interface: 120000).
--- All old templates are banned everywhere.
+--- Intentionally allowed Blizzard-native UI 12.x templates used in v4 chrome.
+-- All old checkboxes/dropdowns/sliders and legacy textures remain banned everywhere.
+local BLIZZARD_NATIVE_BUTTON_FILES = {
+    ["Utils/Chrome.lua"] = true,
+    ["Modules/WorldMapIntegration.lua"] = true,
+    ["Modules/CurrencyPopupButton.lua"] = true,
+    ["Modules/QuestTeleportButtons.lua"] = true,
+    ["Modules/SettingsHeader.lua"] = true,
+    ["Modules/UI.lua"] = true,
+    ["Modules/EncounterJournalButton.lua"] = true,
+}
 
 --- Check if a line is a comment (not actual code usage).
 local function isComment(lineText)
@@ -64,10 +73,12 @@ local BANNED_TEMPLATES = {
     {
         pattern = "UIPanelButtonTemplate",
         description = "Old gold ornate button — use QR.CreateModernButton()",
+        allowFiles = BLIZZARD_NATIVE_BUTTON_FILES,
     },
     {
         pattern = "UIPanelCloseButton",
         description = "Old red X close button — use custom close in CreateStandardWindow()",
+        allowFiles = BLIZZARD_NATIVE_BUTTON_FILES,
     },
     {
         pattern = "UICheckButtonTemplate",
@@ -116,16 +127,17 @@ T:run("UI Lint: no banned old templates in 11.x codepaths", function(t)
 
     local violations = {}
     for _, filePath in ipairs(files) do
+        local relPath = filePath:match("QuickRoute/(.+)$") or filePath
         local lines = readLines(filePath)
         if lines then
             for _, entry in ipairs(lines) do
                 if not isComment(entry.text) then
                     for _, banned in ipairs(BANNED_TEMPLATES) do
-                        if entry.text:match(banned.pattern) then
+                        if (not banned.allowFiles or not banned.allowFiles[relPath])
+                            and entry.text:match(banned.pattern) then
                             violations[#violations + 1] = string.format(
                                 "%s:%d — %s: %s",
-                                filePath:match("QuickRoute/(.+)$") or filePath,
-                                entry.num, banned.pattern, banned.description
+                                relPath, entry.num, banned.pattern, banned.description
                             )
                         end
                     end

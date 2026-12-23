@@ -13,11 +13,13 @@ local origOwnedToys = {}
 local origBagItems = {}
 local origQuestWatches = {}
 local origInCombat = false
+local origQuestButtonMode = nil
 local origCalculatePath = QR.PathCalculator.CalculatePath
 
 -- Helper: save and restore global state
 local function saveState()
     origInCombat = MockWoW.config.inCombatLockdown
+    origQuestButtonMode = QR.db and QR.db.questButtonMode
     origQuestWaypoints = {}
     for k, v in pairs(MockWoW.config.questWaypoints) do origQuestWaypoints[k] = v end
     origQuestTitles = {}
@@ -41,11 +43,13 @@ local function restoreState()
     MockWoW.config.ownedToys = origOwnedToys
     MockWoW.config.bagItems = origBagItems
     MockWoW.config.questWatches = origQuestWatches
+    if QR.db then QR.db.questButtonMode = origQuestButtonMode end
 end
 
 -- Helper: reinitialize the module for clean tests
 local function reinitialize()
     restoreState()
+    if QR.db then QR.db.questButtonMode = "all" end
     MockWoW.config.inCombatLockdown = false
     MockWoW.config.questWatches = {}
     MockWoW.config.questWaypoints = {}

@@ -84,3 +84,55 @@ T:run("Quest destinations: ambiguous dungeon highlights do not pick an arbitrary
     t:assertTrue(ok, "Ambiguous dungeon hint resolves safely")
     t:assertNil(ok and waypoint or nil, "First dungeon on the map is not assumed to be the quest target")
 end)
+
+T:run("Quest destinations: GetWatchedQuestWaypoints and GetSearchQuestWaypoints share scanBatch", function(t)
+    MockWoW:Reset()
+    local oldQuest, oldTask, oldLine, oldMap = C_QuestLog, C_TaskQuest, _G.C_QuestLine, WorldMapFrame.GetMapID
+    local oldSuper, oldCMap = C_SuperTrack, C_Map
+    local oldDD = QR.DungeonData
+    local mapCalls = {}
+    local questIDs = { 991001, 991002, 991003, 991004 }
+    QR.DungeonData = { scanned = true, instances = {} }
+    C_SuperTrack = { GetSuperTrackedQuestID = function() return 0 end }
+    C_Map = {
+        GetMapInfo = function(id) return { mapID = id, name = "Zone " .. id, mapType = 3 } end,
+        GetMapChildrenInfo = function() return { { mapID = 84, name = "Stormwind", mapType = 3 } } end,
+        GetBestMapForUnit = function() return 84 end,
+    }
+    C_QuestLog = {
+        GetNumQuestWatches = function() return 2 end,
+        GetQuestIDForQuestWatchIndex = function(i) return questIDs[i] end,
+        GetNumQuestLogEntries = function() return 4 end,
+        GetInfo = function(i) return { questID = questIDs[i], isHeader = false } end,
+        GetTitleForQuestID = function(id) return "Unresolved " .. id end,
+        GetHeaderIndexForQuest = function() return nil end,
+        GetQuestsOnMap = function(mapID)
+            mapCalls[mapID] = (mapCalls[mapID] or 0) + 1
+            return {}
+        end,
+    }
+    C_TaskQuest = { GetQuestsOnMap = function() return {} end }
+    _G.C_QuestLine = { GetAvailableQuestLines = function() return {} end }
+    WorldMapFrame.GetMapID = function() return 84 end
+
+    QR.WaypointIntegration:ClearQuestCoordCache()
+    local okW, resW = pcall(QR.WaypointIntegration.GetWatchedQuestWaypoints, QR.WaypointIntegration)
+    local watchedCalls = mapCalls[84] or 0
+
+    mapCalls = {}
+    QR.WaypointIntegration:ClearQuestCoordCache()
+    local okS, resS = pcall(QR.WaypointIntegration.GetSearchQuestWaypoints, QR.WaypointIntegration)
+    local searchCalls = mapCalls[84] or 0
+
+    C_QuestLog, C_TaskQuest, _G.C_QuestLine = oldQuest, oldTask, oldLine
+    WorldMapFrame.GetMapID = oldMap
+    C_SuperTrack, C_Map, QR.DungeonData = oldSuper, oldCMap, oldDD
+    QR.WaypointIntegration:ClearQuestCoordCache()
+
+    t:assertTrue(okW, "GetWatchedQuestWaypoints succeeds: " .. tostring(resW))
+    t:assertTrue(okS, "GetSearchQuestWaypoints succeeds: " .. tostring(resS))
+    -- Without scanBatch, watched calls GetQuestsOnMap(84) once per watched quest (2x)
+    -- and search calls it once per quest across watched + log (4x, plus 1x final map pin scan).
+    t:assertEqual(1, watchedCalls, "GetWatchedQuestWaypoints scans map 84 once across 2 unresolved quests")
+    t:assertEqual(2, searchCalls, "GetSearchQuestWaypoints shares scanBatch across all 4 quests (1 scan + 1 pin scan)")
+end)

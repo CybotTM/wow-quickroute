@@ -809,3 +809,23 @@ T:run(prefix .. "a rebuild that changed nothing is counted as such", function(t)
             "the second build with the same shape is counted under its reason")
     end)
 end)
+
+T:run(prefix .. "TraceWindow reports wasShowing and trackerShowing when RouteTracker is open", function(t)
+    withTrace(true, function()
+        local savedMf = QR.MainFrame.isShowing
+        local savedRt = QR.RouteTracker and QR.RouteTracker.isShowing
+        QR.MainFrame.isShowing = false
+        if QR.RouteTracker then QR.RouteTracker.isShowing = true end
+        D:TraceWindow("toggle", "route", "minimap-left")
+        QR.MainFrame.isShowing = savedMf
+        if QR.RouteTracker then QR.RouteTracker.isShowing = savedRt end
+        local entry = find("window", function(e) return e.f and e.f.reason == "minimap-left" end)
+        t:assertNotNil(entry, "window trace entry written")
+        if QR.RouteTracker then
+            t:assertTrue(entry.f.trackerShowing, "trackerShowing is true")
+            t:assertTrue(entry.f.wasShowing, "wasShowing reflects open RouteTracker")
+        else
+            t:assertFalse(entry.f.wasShowing, "wasShowing false when neither frame nor tracker is open")
+        end
+    end)
+end)

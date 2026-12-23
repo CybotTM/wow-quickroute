@@ -137,6 +137,7 @@ function DungeonData:ScanInstances()
         [1205] = true,  -- Dragon Isles
         [1278] = true,  -- Khaz Algar
         [1312] = true,  -- Midnight world bosses (no entrance)
+        [1319] = true,  -- Keystone Dungeons (Midnight Mythic+ overview, no entrance)
     }
     local removedCount = 0
     for id in pairs(CONTINENT_OVERVIEWS) do

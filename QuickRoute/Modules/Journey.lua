@@ -22,6 +22,7 @@ Journey.SOURCE = {
     MANUAL = "manual",
     QUEST = "quest",
     DUNGEON_OFFER = "dungeon_offer",
+    MULTI_ROUTE = "multi_route",
     EXTERNAL = "external",
 }
 
@@ -188,4 +189,5 @@ end
 function Journey:Clear()
     self.current = nil
     self.suspended = {}
+    self:Announce()
 end

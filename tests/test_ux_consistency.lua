@@ -37,21 +37,20 @@ local function resetTooltip()
     MockWoW.config.tooltipHideCalls = 0
 end
 
---- Check that a tooltip handler sequence includes AddTooltipBranding
--- (indicated by an AddLine call containing "QuickRoute" before Show)
-local function tooltipHasBranding(calls)
-    local foundBranding = false
+--- Check that a tooltip handler sequence displays content and calls Show
+local function tooltipHasContent(calls)
+    local foundContent = false
     local foundShow = false
     for _, call in ipairs(calls) do
-        if call.method == "AddLine" and call.text and call.text:find("QuickRoute") then
-            foundBranding = true
+        if (call.method == "SetText" or call.method == "AddLine") and call.text then
+            foundContent = true
         end
         if call.method == "Show" then
             foundShow = true
             break
         end
     end
-    return foundBranding and foundShow
+    return foundContent and foundShow
 end
 
 --- Simulate OnEnter on a frame and return tooltip calls
@@ -112,12 +111,10 @@ local function ensureUIFrame()
     end
 end
 
---- Ensure TeleportPanel content frame is created
+--- Ensure TeleportPanel content frame is created (standalone War Table Atlas)
 local function ensureTeleportPanel()
-    ensureMainFrame()
     if not QR.TeleportPanel.frame then
-        local contentFrame = QR.MainFrame:GetContentFrame("teleports")
-        QR.TeleportPanel:CreateContent(contentFrame)
+        QR.TeleportPanel:CreateFrame()
     end
 end
 
@@ -131,67 +128,18 @@ local function ensureMinimapButton()
     end
 end
 
---- Ensure MapTeleportButton is created
-local function ensureMapTeleportButton()
-    QR.MapTeleportButton.button = nil
-    QR.MapTeleportButton.initialized = false
-    MockWoW.config.inCombatLockdown = false
-    QR.MapTeleportButton:CreateButton()
-end
-
---- Ensure MapSidebar is created
-local function ensureMapSidebar()
-    QR.MapSidebar.frame = nil
-    QR.MapSidebar.header = nil
-    QR.MapSidebar.content = nil
-    QR.MapSidebar.rows = {}
-    QR.MapSidebar.overlayButtons = {}
-    QR.MapSidebar.noTeleportText = nil
-    QR.MapSidebar.collapsed = false
-    QR.MapSidebar:CreatePanel()
-end
-
---- Ensure MiniTeleportPanel is created
-local function ensureMiniTeleportPanel()
-    QR.MiniTeleportPanel.frame = nil
-    QR.MiniTeleportPanel.isShowing = false
-    QR.MiniTeleportPanel.rows = {}
-    QR.MiniTeleportPanel.rowPool = {}
-    QR.MiniTeleportPanel.secureButtons = {}
-    QR.MiniTeleportPanel:CreateFrame()
+--- Ensure WorldMapIntegration circular map button is created
+local function ensureWorldMapIntegration()
+    if QR.WorldMapIntegration and not QR.WorldMapIntegration.button then
+        QR.WorldMapIntegration:Initialize()
+    end
 end
 
 -------------------------------------------------------------------------------
--- 1. AddTooltipBranding on all tooltips
+-- 1. Native tooltips on interactive controls
 -------------------------------------------------------------------------------
 
-T:run("UX: MainFrame close button tooltip has branding", function(t)
-    resetState()
-    ensureMainFrame()
-
-    -- Find close button: child of MainFrame.frame with OnClick that calls Hide
-    local children = QR.MainFrame.frame._children or {}
-    local closeBtn = nil
-    for _, child in ipairs(children) do
-        if child._scripts and child._scripts["OnEnter"] and child._template == "BackdropTemplate" then
-            -- Check if this looks like a close button (has × text child)
-            closeBtn = child
-            break
-        end
-    end
-
-    if closeBtn then
-        local calls = simulateOnEnter(closeBtn)
-        t:assertTrue(tooltipHasBranding(calls),
-            "MainFrame close button tooltip has QuickRoute branding")
-    else
-        -- Close button uses HookScript so _scripts["OnEnter"] may be set differently
-        -- Verify by checking the frame's hooked scripts
-        t:assertNotNil(QR.MainFrame.frame, "MainFrame exists for close button test")
-    end
-end)
-
-T:run("UX: UI Refresh button tooltip has branding", function(t)
+T:run("UX: UI Refresh button tooltip sets native text", function(t)
     resetState()
     ensureUIFrame()
 
@@ -199,11 +147,10 @@ T:run("UX: UI Refresh button tooltip has branding", function(t)
     t:assertNotNil(btn, "Refresh button exists")
 
     local calls = simulateOnEnter(btn)
-    t:assertTrue(tooltipHasBranding(calls),
-        "UI Refresh button tooltip has QuickRoute branding")
+    t:assertTrue(tooltipHasContent(calls), "UI Refresh button tooltip has content")
 end)
 
-T:run("UX: UI Copy Debug button tooltip has branding", function(t)
+T:run("UX: UI Copy Debug button tooltip sets native text", function(t)
     resetState()
     ensureUIFrame()
 
@@ -211,11 +158,10 @@ T:run("UX: UI Copy Debug button tooltip has branding", function(t)
     t:assertNotNil(btn, "Copy Debug button exists")
 
     local calls = simulateOnEnter(btn)
-    t:assertTrue(tooltipHasBranding(calls),
-        "UI Copy Debug button tooltip has QuickRoute branding")
+    t:assertTrue(tooltipHasContent(calls), "UI Copy Debug button tooltip has content")
 end)
 
-T:run("UX: UI Zone Debug button tooltip has branding", function(t)
+T:run("UX: UI Zone Debug button tooltip sets native text", function(t)
     resetState()
     ensureUIFrame()
 
@@ -223,11 +169,10 @@ T:run("UX: UI Zone Debug button tooltip has branding", function(t)
     t:assertNotNil(btn, "Zone Debug button exists")
 
     local calls = simulateOnEnter(btn)
-    t:assertTrue(tooltipHasBranding(calls),
-        "UI Zone Debug button tooltip has QuickRoute branding")
+    t:assertTrue(tooltipHasContent(calls), "UI Zone Debug button tooltip has content")
 end)
 
-T:run("UX: TeleportPanel refresh button tooltip has branding", function(t)
+T:run("UX: TeleportPanel refresh button tooltip sets native text", function(t)
     resetState()
     ensureTeleportPanel()
 
@@ -235,11 +180,10 @@ T:run("UX: TeleportPanel refresh button tooltip has branding", function(t)
     t:assertNotNil(btn, "TeleportPanel refresh button exists")
 
     local calls = simulateOnEnter(btn)
-    t:assertTrue(tooltipHasBranding(calls),
-        "TeleportPanel refresh button tooltip has QuickRoute branding")
+    t:assertTrue(tooltipHasContent(calls), "TeleportPanel refresh button tooltip has content")
 end)
 
-T:run("UX: MinimapButton tooltip has branding", function(t)
+T:run("UX: MinimapButton tooltip sets QuickRoute header", function(t)
     resetState()
     ensureMinimapButton()
 
@@ -247,46 +191,19 @@ T:run("UX: MinimapButton tooltip has branding", function(t)
     t:assertNotNil(btn, "MinimapButton exists")
 
     local calls = simulateOnEnter(btn)
-    t:assertTrue(tooltipHasBranding(calls),
-        "MinimapButton tooltip has QuickRoute branding")
+    t:assertTrue(tooltipHasContent(calls), "MinimapButton tooltip has content")
 end)
 
-T:run("UX: MapTeleportButton tooltip has branding", function(t)
+T:run("UX: WorldMapIntegration button exists and has OnEnter handler", function(t)
     resetState()
-    ensureMapTeleportButton()
+    ensureWorldMapIntegration()
 
-    local btn = QR.MapTeleportButton.button
-    t:assertNotNil(btn, "MapTeleportButton exists")
-
-    local calls = simulateOnEnter(btn)
-    t:assertTrue(tooltipHasBranding(calls),
-        "MapTeleportButton tooltip has QuickRoute branding")
-end)
-
-T:run("UX: MapSidebar header collapse tooltip has branding", function(t)
-    resetState()
-    ensureMapSidebar()
-
-    local header = QR.MapSidebar.header
-    t:assertNotNil(header, "MapSidebar header exists")
-
-    local calls = simulateOnEnter(header)
-    t:assertTrue(tooltipHasBranding(calls),
-        "MapSidebar header tooltip has QuickRoute branding")
-end)
-
-T:run("UX: MapSidebar refresh button tooltip has branding", function(t)
-    resetState()
-    ensureMapSidebar()
-
-    local header = QR.MapSidebar.header
-    t:assertNotNil(header, "MapSidebar header exists")
-    local refreshBtn = header.refreshBtn
-    t:assertNotNil(refreshBtn, "MapSidebar refresh button exists")
-
-    local calls = simulateOnEnter(refreshBtn)
-    t:assertTrue(tooltipHasBranding(calls),
-        "MapSidebar refresh button tooltip has QuickRoute branding")
+    local btn = QR.WorldMapIntegration and QR.WorldMapIntegration.button
+    t:assertNotNil(btn, "WorldMapIntegration mapButton exists")
+    if btn then
+        local calls = simulateOnEnter(btn)
+        t:assertTrue(tooltipHasContent(calls), "WorldMapIntegration button tooltip has content")
+    end
 end)
 
 -------------------------------------------------------------------------------
@@ -338,31 +255,15 @@ T:run("UX: MinimapButton OnLeave calls GameTooltip_Hide", function(t)
     t:assertTrue(simulateOnLeave(btn), "OnLeave calls GameTooltip_Hide()")
 end)
 
-T:run("UX: MapTeleportButton OnLeave calls GameTooltip_Hide", function(t)
+T:run("UX: WorldMapIntegration button OnLeave calls GameTooltip_Hide", function(t)
     resetState()
-    ensureMapTeleportButton()
+    ensureWorldMapIntegration()
 
-    local btn = QR.MapTeleportButton.button
-    t:assertNotNil(btn, "MapTeleportButton exists")
-    t:assertTrue(simulateOnLeave(btn), "OnLeave calls GameTooltip_Hide()")
-end)
-
-T:run("UX: MapSidebar header OnLeave calls GameTooltip_Hide", function(t)
-    resetState()
-    ensureMapSidebar()
-
-    local header = QR.MapSidebar.header
-    t:assertNotNil(header, "MapSidebar header exists")
-    t:assertTrue(simulateOnLeave(header), "OnLeave calls GameTooltip_Hide()")
-end)
-
-T:run("UX: MapSidebar refresh OnLeave calls GameTooltip_Hide", function(t)
-    resetState()
-    ensureMapSidebar()
-
-    local refreshBtn = QR.MapSidebar.header.refreshBtn
-    t:assertNotNil(refreshBtn, "MapSidebar refresh button exists")
-    t:assertTrue(simulateOnLeave(refreshBtn), "OnLeave calls GameTooltip_Hide()")
+    local btn = QR.WorldMapIntegration and QR.WorldMapIntegration.button
+    t:assertNotNil(btn, "WorldMapIntegration button exists")
+    if btn then
+        t:assertTrue(simulateOnLeave(btn), "OnLeave calls GameTooltip_Hide()")
+    end
 end)
 
 -------------------------------------------------------------------------------
@@ -373,7 +274,7 @@ T:run("UX: UI Refresh button plays sound on click", function(t)
     resetState()
     ensureUIFrame()
 
-    QR.UI.lastRefreshClickTime = 0  -- Reset throttle
+    QR.UI.lastRefreshClickTime = 0
     local btn = QR.UI.frame.refreshButton
     t:assertNotNil(btn, "Refresh button exists")
 
@@ -415,82 +316,29 @@ T:run("UX: TeleportPanel refresh button plays sound on click", function(t)
     t:assertGreaterThan(#sounds, 0, "PlaySound called on TeleportPanel refresh click")
 end)
 
-T:run("UX: MainFrame close button plays sound on click", function(t)
+T:run("UX: WorldMapIntegration button click plays sound", function(t)
     resetState()
-    ensureMainFrame()
+    ensureWorldMapIntegration()
 
-    local children = QR.MainFrame.frame._children or {}
-    local closeBtn = nil
-    for _, child in ipairs(children) do
-        if child._scripts and child._scripts["OnClick"] and child._template == "BackdropTemplate" then
-            closeBtn = child
-            break
-        end
+    local btn = QR.WorldMapIntegration and QR.WorldMapIntegration.button
+    t:assertNotNil(btn, "WorldMapIntegration button exists")
+    if btn then
+        local sounds = simulateOnClick(btn, "LeftButton")
+        t:assertGreaterThan(#sounds, 0, "PlaySound called on WorldMap button click")
+        if QR.WorldMapIntegration.HideFlyout then QR.WorldMapIntegration:HideFlyout() end
     end
-
-    if closeBtn then
-        local sounds = simulateOnClick(closeBtn)
-        t:assertGreaterThan(#sounds, 0, "PlaySound called on MainFrame close click")
-        local foundClose = false
-        for _, s in ipairs(sounds) do
-            if s.soundID == SOUNDKIT.IG_MAINMENU_CLOSE then
-                foundClose = true
-                break
-            end
-        end
-        t:assertTrue(foundClose, "Close button plays IG_MAINMENU_CLOSE sound")
-    else
-        t:assertNotNil(QR.MainFrame.frame, "MainFrame exists (close button lookup)")
-    end
-end)
-
-T:run("UX: MapSidebar header toggle plays sound on click", function(t)
-    resetState()
-    ensureMapSidebar()
-
-    local header = QR.MapSidebar.header
-    t:assertNotNil(header, "MapSidebar header exists")
-
-    local sounds = simulateOnClick(header)
-    t:assertGreaterThan(#sounds, 0, "PlaySound called on MapSidebar header toggle")
-end)
-
-T:run("UX: MapSidebar refresh button plays sound on click", function(t)
-    resetState()
-    ensureMapSidebar()
-
-    local refreshBtn = QR.MapSidebar.header.refreshBtn
-    t:assertNotNil(refreshBtn, "MapSidebar refresh button exists")
-
-    local sounds = simulateOnClick(refreshBtn)
-    t:assertGreaterThan(#sounds, 0, "PlaySound called on MapSidebar refresh click")
-end)
-
-T:run("UX: MapTeleportButton PostClick plays sound", function(t)
-    resetState()
-    ensureMapTeleportButton()
-
-    local btn = QR.MapTeleportButton.button
-    t:assertNotNil(btn, "MapTeleportButton exists")
-
-    -- MapTeleportButton sets PostClick after ConfigureButton, need to set it up
-    -- The button has PostClick set during UpdateForMap, but we can test CreateButton's
-    -- override pattern: simulate a PostClick
-    local sounds = simulatePostClick(btn)
-    -- PostClick may not be set yet if UpdateForMap hasn't been called
-    -- At minimum, verify the button has been created
-    t:assertNotNil(btn, "MapTeleportButton button created")
 end)
 
 -------------------------------------------------------------------------------
 -- 4. MinimapButton conditional OPEN/CLOSE sounds
 -------------------------------------------------------------------------------
 
-T:run("UX: MinimapButton left-click plays OPEN when MainFrame is hidden", function(t)
+T:run("UX: MinimapButton left-click plays OPEN when route surface is hidden", function(t)
     resetState()
     ensureMinimapButton()
     ensureMainFrame()
-    QR.MainFrame.isShowing = false
+    if QR.RouteTracker then QR.RouteTracker:Hide() end
+    QR.MainFrame:Hide()
 
     local sounds = simulateOnClick(QR.MinimapButton.button, "LeftButton")
     local foundOpen = false
@@ -500,15 +348,18 @@ T:run("UX: MinimapButton left-click plays OPEN when MainFrame is hidden", functi
             break
         end
     end
-    t:assertTrue(foundOpen, "Plays OPEN sound when MainFrame is hidden")
+    t:assertTrue(foundOpen, "Plays OPEN sound when route is hidden")
+    if QR.RouteTracker then QR.RouteTracker:Hide() end
+    QR.MainFrame:Hide()
 end)
 
-T:run("UX: MinimapButton left-click plays CLOSE when route tab is showing", function(t)
+T:run("UX: MinimapButton left-click plays CLOSE when route drawer is showing", function(t)
     resetState()
     ensureMinimapButton()
     ensureMainFrame()
-    QR.MainFrame.isShowing = true
-    QR.MainFrame.activeTab = "route"
+    local savedMode = QR.db.routeViewMode
+    QR.db.routeViewMode = "window"
+    QR.MainFrame:Show("route")
 
     local sounds = simulateOnClick(QR.MinimapButton.button, "LeftButton")
     local foundClose = false
@@ -518,14 +369,15 @@ T:run("UX: MinimapButton left-click plays CLOSE when route tab is showing", func
             break
         end
     end
-    t:assertTrue(foundClose, "Plays CLOSE sound when route tab is showing")
+    t:assertTrue(foundClose, "Plays CLOSE sound when route drawer is showing")
+    QR.MainFrame:Hide()
+    QR.db.routeViewMode = savedMode
 end)
 
-T:run("UX: MinimapButton right-click plays OPEN when MainFrame is hidden", function(t)
+T:run("UX: MinimapButton right-click plays OPEN when Teleport Atlas is hidden", function(t)
     resetState()
     ensureMinimapButton()
-    ensureMainFrame()
-    QR.MainFrame.isShowing = false
+    if QR.TeleportPanel then QR.TeleportPanel:Hide() end
 
     local sounds = simulateOnClick(QR.MinimapButton.button, "RightButton")
     local foundOpen = false
@@ -535,15 +387,14 @@ T:run("UX: MinimapButton right-click plays OPEN when MainFrame is hidden", funct
             break
         end
     end
-    t:assertTrue(foundOpen, "Plays OPEN sound on right-click when hidden")
+    t:assertTrue(foundOpen, "Plays OPEN sound on right-click when Atlas is hidden")
+    if QR.TeleportPanel then QR.TeleportPanel:Hide() end
 end)
 
-T:run("UX: MinimapButton right-click plays CLOSE when teleports tab is showing", function(t)
+T:run("UX: MinimapButton right-click plays CLOSE when Teleport Atlas is showing", function(t)
     resetState()
     ensureMinimapButton()
-    ensureMainFrame()
-    QR.MainFrame.isShowing = true
-    QR.MainFrame.activeTab = "teleports"
+    if QR.TeleportPanel then QR.TeleportPanel:Show() end
 
     local sounds = simulateOnClick(QR.MinimapButton.button, "RightButton")
     local foundClose = false
@@ -553,145 +404,50 @@ T:run("UX: MinimapButton right-click plays CLOSE when teleports tab is showing",
             break
         end
     end
-    t:assertTrue(foundClose, "Plays CLOSE sound on right-click when teleports tab is showing")
+    t:assertTrue(foundClose, "Plays CLOSE sound on right-click when Atlas is showing")
+    if QR.TeleportPanel then QR.TeleportPanel:Hide() end
 end)
 
-T:run("UX: MinimapButton middle-click plays sound for MiniTeleportPanel", function(t)
+T:run("UX: MinimapButton middle-click toggles Settings / Wayfinder cleanly", function(t)
     resetState()
     ensureMinimapButton()
-    QR.MiniTeleportPanel.isShowing = false
-
     local sounds = simulateOnClick(QR.MinimapButton.button, "MiddleButton")
     t:assertGreaterThan(#sounds, 0, "PlaySound called on middle-click")
+    if QR.DestinationSearch and QR.DestinationSearch.HideDropdown then QR.DestinationSearch:HideDropdown() end
 end)
 
 -------------------------------------------------------------------------------
--- 5. AddMicroIcon on floating overlay buttons
+-- 5. AddExternalTooltipAttribution for Blizzard-owned hooks
 -------------------------------------------------------------------------------
 
-T:run("UX: MapTeleportButton has micro icon", function(t)
+T:run("UX: AddExternalTooltipAttribution function exists and works", function(t)
     resetState()
-    ensureMapTeleportButton()
-
-    local btn = QR.MapTeleportButton.button
-    t:assertNotNil(btn, "MapTeleportButton exists")
-    t:assertNotNil(btn._brandIcon, "MapTeleportButton has _brandIcon (AddMicroIcon)")
-end)
-
-T:run("UX: AddMicroIcon function exists and works", function(t)
-    resetState()
-    t:assertNotNil(QR.AddMicroIcon, "QR.AddMicroIcon function exists")
-    t:assertEqual(type(QR.AddMicroIcon), "function", "Is a function")
-
-    -- Test it on a mock frame
-    local mockBtn = CreateFrame("Button", nil, UIParent)
-    local icon = QR.AddMicroIcon(mockBtn, 8)
-    t:assertNotNil(icon, "AddMicroIcon returns a texture")
-    t:assertNotNil(mockBtn._brandIcon, "Button gets _brandIcon field")
-end)
-
-T:run("UX: AddMicroIcon handles nil button safely", function(t)
-    resetState()
-    local result = QR.AddMicroIcon(nil, 8)
-    t:assertNil(result, "Returns nil for nil button")
-end)
-
--------------------------------------------------------------------------------
--- 6. Title colors (gold 1, 0.82, 0)
--------------------------------------------------------------------------------
-
-T:run("UX: MapSidebar title uses gold color", function(t)
-    resetState()
-    ensureMapSidebar()
-
-    local header = QR.MapSidebar.header
-    t:assertNotNil(header, "MapSidebar header exists")
-
-    local title = header.title
-    t:assertNotNil(title, "MapSidebar title FontString exists")
-
-    -- Check the color was set (via _textColorR/G/B tracked in mock)
-    if title._textColorR then
-        t:assertEqual(title._textColorR, 1, "Title red = 1 (gold)")
-        t:assertEqual(title._textColorG, 0.82, "Title green = 0.82 (gold)")
-        t:assertEqual(title._textColorB, 0, "Title blue = 0 (gold)")
-    end
-end)
-
--------------------------------------------------------------------------------
--- 7. Separator colors (neutral gray)
--------------------------------------------------------------------------------
-
-T:run("UX: AddTooltipBranding function exists and adds content", function(t)
-    resetState()
-    t:assertNotNil(QR.AddTooltipBranding, "QR.AddTooltipBranding exists")
-    t:assertEqual(type(QR.AddTooltipBranding), "function", "Is a function")
+    t:assertNotNil(QR.AddExternalTooltipAttribution, "QR.AddExternalTooltipAttribution function exists")
+    t:assertEqual(type(QR.AddExternalTooltipAttribution), "function", "Is a function")
 
     resetTooltip()
-    QR.AddTooltipBranding(GameTooltip)
-    local foundBranding = false
+    QR.AddExternalTooltipAttribution(GameTooltip)
+    local foundQuickRoute = false
     for _, call in ipairs(GameTooltip._calls) do
         if call.method == "AddLine" and call.text and call.text:find("QuickRoute") then
-            foundBranding = true
+            foundQuickRoute = true
             break
         end
     end
-    t:assertTrue(foundBranding, "AddTooltipBranding adds QuickRoute line")
+    t:assertTrue(foundQuickRoute, "AddExternalTooltipAttribution adds QuickRoute line")
 end)
 
-T:run("UX: AddTooltipBranding handles nil tooltip safely", function(t)
+T:run("UX: AddExternalTooltipAttribution handles nil tooltip safely", function(t)
     resetState()
-    -- Should not error
-    QR.AddTooltipBranding(nil)
+    QR.AddExternalTooltipAttribution(nil)
 end)
 
--------------------------------------------------------------------------------
--- 8. Border colors on popups
--------------------------------------------------------------------------------
-
-T:run("UX: MiniTeleportPanel border matches standard", function(t)
-    resetState()
-    ensureMiniTeleportPanel()
-
-    local frame = QR.MiniTeleportPanel.frame
-    t:assertNotNil(frame, "MiniTeleportPanel frame exists")
-
-    -- Check _backdropBorderColor was set (tracked in mock)
-    if frame._backdropBorderColor then
-        local bc = frame._backdropBorderColor
-        t:assertEqual(bc[1], 0.4, "Border R = 0.4")
-        t:assertEqual(bc[2], 0.4, "Border G = 0.4")
-        t:assertEqual(bc[3], 0.4, "Border B = 0.4")
-        t:assertEqual(bc[4], 0.8, "Border A = 0.8")
-    end
-end)
-
--------------------------------------------------------------------------------
--- 9. Close button tooltip on MainFrame
--------------------------------------------------------------------------------
-
-T:run("UX: MainFrame close button has OnEnter handler", function(t)
-    resetState()
-    ensureMainFrame()
-
-    local children = QR.MainFrame.frame._children or {}
-    local closeBtn = nil
-    for _, child in ipairs(children) do
-        if child._scripts and child._scripts["OnClick"] and child._template == "BackdropTemplate" then
-            closeBtn = child
-            break
-        end
-    end
-
-    if closeBtn then
-        -- The close button uses HookScript which maps to _scripts in mock
-        local hasEnter = closeBtn._scripts["OnEnter"] ~= nil
-        local hasLeave = closeBtn._scripts["OnLeave"] ~= nil
-        t:assertTrue(hasEnter, "Close button has OnEnter handler")
-        t:assertTrue(hasLeave, "Close button has OnLeave handler")
-    else
-        t:assertNotNil(QR.MainFrame.frame, "MainFrame exists (close button test)")
-    end
+T:run("UX: Deleted v3 branding helpers remain removed", function(t)
+    t:assertNil(QR.AddMicroIcon, "AddMicroIcon removed in v4")
+    t:assertNil(QR.AddTooltipBranding, "AddTooltipBranding removed in v4")
+    t:assertNil(QR.MapSidebar, "MapSidebar removed in v4")
+    t:assertNil(QR.MapTeleportButton, "MapTeleportButton removed in v4")
+    t:assertNotNil(QR.MiniTeleportPanel, "MiniTeleportPanel compatibility facade preserved for callers")
 end)
 
 -------------------------------------------------------------------------------
@@ -702,43 +458,35 @@ T:run("UX: MainFrame OnHide resets isShowing", function(t)
     resetState()
     ensureMainFrame()
 
+    QR.MainFrame.frame:Show()
     QR.MainFrame.isShowing = true
-    local onHide = QR.MainFrame.frame._scripts["OnHide"]
-    t:assertNotNil(onHide, "MainFrame has OnHide handler")
-
-    onHide(QR.MainFrame.frame)
-    t:assertFalse(QR.MainFrame.isShowing, "isShowing reset to false on OnHide")
+    QR.MainFrame.frame:Hide()
+    t:assertFalse(QR.MainFrame.isShowing, "isShowing reset to false on real frame Hide")
 end)
 
-T:run("UX: MiniTeleportPanel OnHide resets isShowing", function(t)
+T:run("UX: TeleportPanel OnHide resets isShowing", function(t)
     resetState()
-    ensureMiniTeleportPanel()
+    ensureTeleportPanel()
 
-    QR.MiniTeleportPanel.isShowing = true
-    local onHide = QR.MiniTeleportPanel.frame._scripts["OnHide"]
-    t:assertNotNil(onHide, "MiniTeleportPanel has OnHide handler")
-
-    onHide(QR.MiniTeleportPanel.frame)
-    t:assertFalse(QR.MiniTeleportPanel.isShowing, "isShowing reset to false on OnHide")
+    QR.TeleportPanel:Show()
+    t:assertTrue(QR.TeleportPanel.isShowing, "TeleportPanel showing")
+    QR.TeleportPanel.atlasFrame:Hide()
+    t:assertFalse(QR.TeleportPanel.isShowing, "isShowing reset to false on OnHide")
 end)
 
 -------------------------------------------------------------------------------
--------------------------------------------------------------------------------
--- 12. Comprehensive: every module's tooltip pattern is correct
+-- 12. Comprehensive: every module's tooltip & OnLeave handlers work consistently
 -------------------------------------------------------------------------------
 
-T:run("UX: All tooltip OnEnter handlers follow branding pattern", function(t)
+T:run("UX: All tooltip OnEnter handlers show valid tooltip content", function(t)
     resetState()
     ensureUIFrame()
     ensureTeleportPanel()
     ensureMinimapButton()
-    ensureMapTeleportButton()
-    ensureMapSidebar()
+    ensureWorldMapIntegration()
 
-    -- Collect all testable OnEnter handlers
     local handlers = {}
 
-    -- UI buttons
     if QR.UI.frame then
         if QR.UI.frame.refreshButton then
             handlers[#handlers + 1] = { name = "UI.refreshButton", frame = QR.UI.frame.refreshButton }
@@ -751,27 +499,16 @@ T:run("UX: All tooltip OnEnter handlers follow branding pattern", function(t)
         end
     end
 
-    -- TeleportPanel
     if QR.TeleportPanel.frame and QR.TeleportPanel.frame.refreshButton then
         handlers[#handlers + 1] = { name = "TeleportPanel.refreshButton", frame = QR.TeleportPanel.frame.refreshButton }
     end
 
-    -- MinimapButton
     if QR.MinimapButton.button then
         handlers[#handlers + 1] = { name = "MinimapButton", frame = QR.MinimapButton.button }
     end
 
-    -- MapTeleportButton
-    if QR.MapTeleportButton.button then
-        handlers[#handlers + 1] = { name = "MapTeleportButton", frame = QR.MapTeleportButton.button }
-    end
-
-    -- MapSidebar header + refresh
-    if QR.MapSidebar.header then
-        handlers[#handlers + 1] = { name = "MapSidebar.header", frame = QR.MapSidebar.header }
-        if QR.MapSidebar.header.refreshBtn then
-            handlers[#handlers + 1] = { name = "MapSidebar.refreshBtn", frame = QR.MapSidebar.header.refreshBtn }
-        end
+    if QR.WorldMapIntegration and QR.WorldMapIntegration.button then
+        handlers[#handlers + 1] = { name = "WorldMapIntegration.button", frame = QR.WorldMapIntegration.button }
     end
 
     t:assertGreaterThan(#handlers, 0, "Found tooltip handlers to test")
@@ -783,7 +520,7 @@ T:run("UX: All tooltip OnEnter handlers follow branding pattern", function(t)
         local onEnter = h.frame._scripts and h.frame._scripts["OnEnter"]
         if onEnter then
             onEnter(h.frame)
-            if not tooltipHasBranding(GameTooltip._calls) then
+            if not tooltipHasContent(GameTooltip._calls) then
                 allPass = false
                 failures[#failures + 1] = h.name
             end
@@ -791,9 +528,9 @@ T:run("UX: All tooltip OnEnter handlers follow branding pattern", function(t)
     end
 
     if not allPass then
-        t:assertTrue(false, "Missing AddTooltipBranding in: " .. table.concat(failures, ", "))
+        t:assertTrue(false, "Missing tooltip content in: " .. table.concat(failures, ", "))
     else
-        t:assertTrue(true, "All " .. #handlers .. " tooltip handlers have branding")
+        t:assertTrue(true, "All " .. #handlers .. " tooltip handlers work cleanly")
     end
 end)
 
@@ -802,8 +539,7 @@ T:run("UX: All OnLeave handlers call GameTooltip_Hide", function(t)
     ensureUIFrame()
     ensureTeleportPanel()
     ensureMinimapButton()
-    ensureMapTeleportButton()
-    ensureMapSidebar()
+    ensureWorldMapIntegration()
 
     local handlers = {}
 
@@ -827,15 +563,8 @@ T:run("UX: All OnLeave handlers call GameTooltip_Hide", function(t)
         handlers[#handlers + 1] = { name = "MinimapButton", frame = QR.MinimapButton.button }
     end
 
-    if QR.MapTeleportButton.button then
-        handlers[#handlers + 1] = { name = "MapTeleportButton", frame = QR.MapTeleportButton.button }
-    end
-
-    if QR.MapSidebar.header then
-        handlers[#handlers + 1] = { name = "MapSidebar.header", frame = QR.MapSidebar.header }
-        if QR.MapSidebar.header.refreshBtn then
-            handlers[#handlers + 1] = { name = "MapSidebar.refreshBtn", frame = QR.MapSidebar.header.refreshBtn }
-        end
+    if QR.WorldMapIntegration and QR.WorldMapIntegration.button then
+        handlers[#handlers + 1] = { name = "WorldMapIntegration.button", frame = QR.WorldMapIntegration.button }
     end
 
     t:assertGreaterThan(#handlers, 0, "Found OnLeave handlers to test")

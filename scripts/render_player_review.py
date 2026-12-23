@@ -11,23 +11,18 @@ from pathlib import Path
 import subprocess
 
 VIEWS = {
-    "sidebar": ("QRMapSidebar", """
-        QR.MapSidebar:CreatePanel()
-        QR.MapSidebar.frame:SetParent(UIParent)
-        QR.MapSidebar.frame:ClearAllPoints()
-        QR.MapSidebar.frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
-        QR.MapSidebar.frame:SetWidth(360)
-        QR.MapSidebar:UpdateForMap(999999, true)
-        QR.MapSidebar.frame:Show()
+    "map-flyout": ("QRWorldMapFlyout", """
+        QR.WorldMapIntegration:ShowFlyout()
+        QR.WorldMapIntegration.flyout:ClearAllPoints()
+        QR.WorldMapIntegration.flyout:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     """, 1000, 700),
     "settings": ("SettingsPanel", 'SlashCmdList["QR"]("settings")', 1600, 1000),
     "teleports-small": ("", """
         QR.db.availabilityFilter = "all"
         QR.db.windowScale = 1.5
-        QR.db.groupByDestination = true
-        QR.TeleportPanel.groupByDestination = true
+        QR.TeleportPanel:SetView("tiles")
         QR.TeleportPanel.availabilityFilter = "all"
-        QR.MainFrame:Show("teleports")
+        QR.TeleportPanel:Show()
         QR_DOC.Reposition()
     """, 1366, 768),
     "acquisition-vendor": ("QuickRouteAcquisitionFrame", """
@@ -55,9 +50,7 @@ VIEWS = {
     """, 1400, 900),
 }
 
-VIEWS["sidebar-collapsed"] = (
-    "QRMapSidebar", VIEWS["sidebar"][1] + "QR.MapSidebar:Toggle()", 1000, 700,
-)
+VIEWS["wayfinder"] = ("QRDestSearchDropdown", 'QR.DestinationSearch:Show()', 1000, 700)
 
 
 def digest(path):

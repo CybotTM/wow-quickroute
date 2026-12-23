@@ -199,12 +199,57 @@ T:run("Graph build slices: every step of a build is sampled in the trace", funct
 end)
 
 T:run("Graph build slices: a mount or flight event names itself as the build's reason", function(t)
-    PC.graphDirty, PC.dirtyReason = false, nil
+    PC.graphDirty, PC.dirtyReason, PC.graphMovementSignature = false, nil, nil
     PC:OnMovementEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
     t:assertTrue(PC.graphDirty, "the event marks the graph")
     t:assertEqual("movement:PLAYER_MOUNT_DISPLAY_CHANGED", PC.dirtyReason, "with the event as its reason")
     PC.dirtyReason = nil
     PC.graphDirty = true
+end)
+
+T:run("Graph build slices: unchanged mount event skips rebuild, changed speed marks dirty", function(t)
+    PC.graphDirty = true
+    PC:BuildGraph()
+    t:assertFalse(PC.graphDirty, "graph is clean after build")
+    t:assertNotNil(PC.graphMovementSignature, "movement signature recorded on clean build")
+
+    PC.dirtyReason = nil
+    PC:OnMovementEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
+    t:assertFalse(PC.graphDirty, "unchanged mount event does not dirty the graph")
+    t:assertNil(PC.dirtyReason, "no dirty reason recorded when skipped")
+
+    local savedSpeed = QR.TravelTime.GetMovementSpeed
+    QR.TravelTime.GetMovementSpeed = function(_, _, mode) return mode == "ground" and 14 or 42 end
+    local ok, err = pcall(function()
+        PC:OnMovementEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
+    end)
+    QR.TravelTime.GetMovementSpeed = savedSpeed
+    if not ok then error(err, 0) end
+    t:assertTrue(PC.graphDirty, "changed movement speed marks the graph dirty")
+    t:assertEqual("movement:PLAYER_MOUNT_DISPLAY_CHANGED", PC.dirtyReason, "with the event as its reason")
+    PC.dirtyReason = nil
+    PC.graphDirty = true
+end)
+
+T:run("Graph build slices: step:portals pauses across multiple conditional chunks", function(t)
+    local D = QR.Diagnostics
+    local savedTracing, savedBg = D.IsTracing, PC.BACKGROUND_BUDGET_MS
+    D.IsTracing = function() return true end
+    D._perf = nil
+    local ok, err = pcall(withDriver, function(drain)
+        PC.BACKGROUND_BUDGET_MS = 0
+        PC.graphDirty = true
+        PC:BuildGraphAsync()
+        drain()
+    end)
+    local sample = D._perf and D._perf.samples and D._perf.samples["step:portals"]
+    D._perf = nil
+    D.IsTracing = savedTracing
+    PC.BACKGROUND_BUDGET_MS = savedBg
+    if not ok then error(err, 0) end
+    t:assertNotNil(sample, "step:portals is sampled during sliced build")
+    t:assertGreaterThan(sample and sample.n or 0, 1,
+        "step:portals runs in multiple chunks (got " .. tostring(sample and sample.n) .. ")")
 end)
 
 T:run("Graph build slices: the login build runs across frames and ends with a clean graph", function(t)

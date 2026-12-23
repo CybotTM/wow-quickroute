@@ -14,8 +14,20 @@ local GetInventoryItemID = GetInventoryItemID
 local EquipItemByName = EquipItemByName
 
 -- Constants
--- 10 UI step buttons + 40 teleport panel rows + 10 margin
-local POOL_SIZE = 60
+-- 10 UI/strip buttons + 72 viewport Atlas cards/tokens + margin
+local POOL_SIZE = 96
+
+local function GetUseKeyDown()
+    if C_CVar and C_CVar.GetCVarBool then
+        local ok, val = pcall(C_CVar.GetCVarBool, "ActionButtonUseKeyDown")
+        if ok then return val and true or false end
+    end
+    if GetCVarBool then
+        local ok, val = pcall(GetCVarBool, "ActionButtonUseKeyDown")
+        if ok then return val and true or false end
+    end
+    return true
+end
 
 -------------------------------------------------------------------------------
 -- SecureButtons Module
@@ -49,6 +61,77 @@ local function SyncOverlayLayer(btn, target)
     if btn:GetFrameLevel() ~= level then btn:SetFrameLevel(level) end
 end
 
+local function SyncOverlayPosition(btn, info)
+    local sf = info.stepFrame
+    if not sf or not sf:IsVisible() then
+        btn:Hide()
+        return
+    end
+    SyncOverlayLayer(btn, sf)
+    local targetScale = sf:GetEffectiveScale()
+    local relativeScale = targetScale / UIParent:GetEffectiveScale()
+    if btn:GetScale() ~= relativeScale then
+        btn:SetScale(relativeScale)
+    end
+    local clipped = false
+    local scroll = info.scrollFrame
+    if scroll then
+        local scrollTop = scroll:GetTop()
+        local scrollBottom = scroll:GetBottom()
+        local rowTop = sf:GetTop()
+        local rowBottom = sf:GetBottom()
+        if scrollTop and scrollBottom and rowTop and rowBottom then
+            local scrollScale = scroll:GetEffectiveScale() / targetScale
+            scrollTop, scrollBottom = scrollTop * scrollScale, scrollBottom * scrollScale
+            local rowCenter = (rowTop + rowBottom) / 2
+            -- Relaxed center-point check so partial scroll edges remain usable
+            if rowCenter > scrollTop or rowCenter < scrollBottom then
+                btn:Hide()
+                clipped = true
+            end
+        end
+    end
+    if not clipped then
+        local left = sf:GetLeft()
+        local right = sf:GetRight()
+        local top = sf:GetTop()
+        local bottom = sf:GetBottom()
+        if left and right and top and bottom then
+            local newX, anchor
+            if info.anchorLeft then
+                newX = left + info.xOffset
+                anchor = "LEFT"
+            else
+                newX = right + info.xOffset
+                anchor = "RIGHT"
+            end
+            local newY
+            if info.yFromTop then
+                newY = top - info.yFromTop
+            else
+                newY = (top + bottom) / 2
+            end
+            if info.lastX ~= newX or info.lastY ~= newY then
+                info.lastX = newX
+                info.lastY = newY
+                btn:ClearAllPoints()
+                btn:SetPoint(anchor, UIParent, "BOTTOMLEFT", newX, newY)
+            end
+            if not btn:IsShown() then
+                btn:Show()
+            end
+        end
+    end
+end
+
+--- Immediately re-sync all active overlays (e.g. after scroll or drag).
+function SecureButtons:SyncOverlaysNow()
+    if InCombatLockdown() then return end
+    for btn, info in pairs(activeOverlays) do
+        SyncOverlayPosition(btn, info)
+    end
+end
+
 --- Single OnUpdate handler that iterates all tracked overlays and updates positions.
 -- Replaces per-button OnUpdate scripts with one centralized loop.
 local function UpdateAllOverlays(self, elapsed)
@@ -56,70 +139,9 @@ local function UpdateAllOverlays(self, elapsed)
     if overlayThrottle < 0.1 then return end
     overlayThrottle = 0
 
-    -- Cannot hide/move secure frames during combat lockdown
     if InCombatLockdown() then return end
-
     for btn, info in pairs(activeOverlays) do
-        local sf = info.stepFrame
-        if not sf or not sf:IsVisible() then
-            btn:Hide()
-        else
-            SyncOverlayLayer(btn, sf)
-            local targetScale = sf:GetEffectiveScale()
-            local relativeScale = targetScale / UIParent:GetEffectiveScale()
-            if btn:GetScale() ~= relativeScale then
-                btn:SetScale(relativeScale)
-            end
-            local clipped = false
-            -- Check if within scroll frame visible area
-            local scroll = info.scrollFrame
-            if scroll then
-                local scrollTop = scroll:GetTop()
-                local scrollBottom = scroll:GetBottom()
-                local rowTop = sf:GetTop()
-                local rowBottom = sf:GetBottom()
-                if scrollTop and scrollBottom and rowTop and rowBottom then
-                    local scrollScale = scroll:GetEffectiveScale() / targetScale
-                    scrollTop, scrollBottom = scrollTop * scrollScale, scrollBottom * scrollScale
-                    -- UIParent overlays do not inherit native scroll clipping.
-                    if rowTop > scrollTop or rowBottom < scrollBottom then
-                        btn:Hide()
-                        clipped = true
-                    end
-                end
-            end
-            if not clipped then
-                local left = sf:GetLeft()
-                local right = sf:GetRight()
-                local top = sf:GetTop()
-                local bottom = sf:GetBottom()
-                if left and right and top and bottom then
-                    local newX, anchor
-                    if info.anchorLeft then
-                        newX = left + info.xOffset
-                        anchor = "LEFT"
-                    else
-                        newX = right + info.xOffset
-                        anchor = "RIGHT"
-                    end
-                    local newY
-                    if info.yFromTop then
-                        newY = top - info.yFromTop
-                    else
-                        newY = (top + bottom) / 2
-                    end
-                    if info.lastX ~= newX or info.lastY ~= newY then
-                        info.lastX = newX
-                        info.lastY = newY
-                        btn:ClearAllPoints()
-                        btn:SetPoint(anchor, UIParent, "BOTTOMLEFT", newX, newY)
-                    end
-                    if not btn:IsShown() then
-                        btn:Show()
-                    end
-                end
-            end
-        end
+        SyncOverlayPosition(btn, info)
     end
 end
 
@@ -146,18 +168,51 @@ function SecureButtons:Initialize()
         return
     end
 
+    local useDown = GetUseKeyDown()
     -- Pre-create button pool outside of combat
     for i = 1, self.maxPoolSize do
         local btn = CreateFrame("Button", "QRSecBtn" .. i, UIParent, "SecureActionButtonTemplate")
         btn:RegisterForClicks("AnyDown", "AnyUp")
+        btn:SetAttribute("useOnKeyDown", useDown)
         btn:SetSize(22, 22)
         btn:Hide()
         -- These UIParent children draw above unrelated target frames. Binding
         -- them to UIParent's level conflicts with AttachOverlay's own level.
         if btn.SetUsingParentLevel then btn:SetUsingParentLevel(false) end
+        -- Native Cooldown sweep overlay
+        local okCd, cd = pcall(CreateFrame, "Cooldown", nil, btn, "CooldownFrameTemplate")
+        if not okCd or not cd then
+            cd = CreateFrame("Frame", nil, btn)
+        end
+        cd:SetAllPoints(btn)
+        if cd.SetDrawEdge then cd:SetDrawEdge(true) end
+        cd:Hide()
+        btn.cooldown = cd
         btn.inUse = false
         btn.poolIndex = i
         table_insert(self.pool, btn)
+    end
+
+    -- Hidden global keybind button for Bindings.xml ("Execute Next Route Step")
+    if not self.nextStepButton then
+        local nextBtn = CreateFrame("Button", "QuickRouteNextStepButton", UIParent, "SecureActionButtonTemplate")
+        nextBtn:RegisterForClicks("AnyDown", "AnyUp")
+        nextBtn:SetAttribute("useOnKeyDown", useDown)
+        nextBtn:SetSize(1, 1)
+        nextBtn:Hide()
+        self.nextStepButton = nextBtn
+    end
+
+    -- Keep useOnKeyDown synchronized with Blizzard's CVar
+    if not self.cvarFrame then
+        local cvarFrame = CreateFrame("Frame")
+        cvarFrame:RegisterEvent("CVAR_UPDATE")
+        cvarFrame:SetScript("OnEvent", function(_, _, cvarName)
+            if cvarName == "ActionButtonUseKeyDown" then
+                SecureButtons:SyncUseKeyDown()
+            end
+        end)
+        self.cvarFrame = cvarFrame
     end
 
     self.initialized = true
@@ -166,6 +221,22 @@ function SecureButtons:Initialize()
     self:RegisterCombatEvents()
 
     QR:Debug("SecureButtons initialized with " .. self.maxPoolSize .. " buttons")
+end
+
+--- Sync useOnKeyDown across all pool buttons and QuickRouteNextStepButton.
+function SecureButtons:SyncUseKeyDown()
+    if InCombatLockdown() then
+        self._pendingSyncKeyDown = true
+        return
+    end
+    self._pendingSyncKeyDown = false
+    local useDown = GetUseKeyDown()
+    for _, btn in ipairs(self.pool) do
+        btn:SetAttribute("useOnKeyDown", useDown)
+    end
+    if self.nextStepButton then
+        self.nextStepButton:SetAttribute("useOnKeyDown", useDown)
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -211,9 +282,12 @@ function SecureButtons:ReleaseButton(btn)
     end
 
     if InCombatLockdown() then
-        -- Queue release for after combat
+        -- Queue release for after combat (deduplicated)
         if not self.pendingReleases then
             self.pendingReleases = {}
+        end
+        for _, existing in ipairs(self.pendingReleases) do
+            if existing == btn then return end
         end
         table_insert(self.pendingReleases, btn)
         return
@@ -239,15 +313,27 @@ function SecureButtons:ReleaseButton(btn)
     btn:ClearAllPoints()
     btn:SetParent(UIParent)
     btn:SetAttribute("type", nil)
+    btn:SetAttribute("type1", nil)
+    btn:SetAttribute("*type2", nil)
+    btn:SetAttribute("*type3", nil)
     btn:SetAttribute("macrotext", nil)
     btn:SetAttribute("spell", nil)
     btn:SetAttribute("toy", nil)
     btn:SetAttribute("item", nil)
+    btn:SetAttribute("house-neighborhood-guid", nil)
+    btn:SetAttribute("house-guid", nil)
+    btn:SetAttribute("house-plot-id", nil)
+    btn:SetAttribute("useOnKeyDown", GetUseKeyDown())
     btn.inUse = false
     btn.teleportID = nil
     btn.sourceType = nil
     btn.equipSlot = nil
     btn.qrAfterUse = nil
+    btn.qrOnRightClick = nil
+    if btn.cooldown then
+        if btn.cooldown.Clear then btn.cooldown:Clear() end
+        btn.cooldown:Hide()
+    end
     -- Reset visual state for icon-as-button reuse
     if btn.iconTexture then
         btn.iconTexture:Hide()
@@ -348,17 +434,18 @@ function SecureButtons:ConfigureForSpell(btn, spellID)
     -- not teleport either (no cast, no error in the trace of 2026-11-22), so
     -- ConfigureButton sends it through "teleporthome" when a house is known.
     local known = IsSpellKnown and IsSpellKnown(spellID)
+    if issecretvalue and issecretvalue(known) then known = false end
     if not known then
         local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
         local spellName = info and info.name
-        if spellName and spellName ~= "" then
+        if QR.IsPublicString(spellName) and spellName ~= "" and not spellName:find("[\r\n]") then
             btn:SetAttribute("type", "macro")
             btn:SetAttribute("macrotext", "/cast " .. spellName)
             btn.teleportID = spellID
             btn.sourceType = "spell"
             return true
         end
-        -- No name to cast by. "spell" would do nothing, so report the failure
+        -- No safe name to cast by. "spell" would do nothing, so report the failure
         -- rather than hand back a button that silently does nothing.
         return false
     end
@@ -402,7 +489,7 @@ end
 -- @param itemID number The item ID to equip and use
 -- @param equipSlot number The inventory slot number (e.g. 15=back, 11=finger1)
 -- @return boolean True if configuration succeeded
-function SecureButtons:ConfigureForEquippable(btn, itemID, equipSlot)
+function SecureButtons:ConfigureForEquippable(btn, itemID, equipSlot, nocombat)
     if InCombatLockdown() then
         return false
     end
@@ -419,6 +506,8 @@ function SecureButtons:ConfigureForEquippable(btn, itemID, equipSlot)
         return false
     end
 
+    local cond = nocombat and "[nocombat] " or ""
+
     -- Save currently equipped item in this slot, and pick the macro to run.
     --
     -- /equip searches the bags only. Firing it at an item the player is
@@ -429,36 +518,43 @@ function SecureButtons:ConfigureForEquippable(btn, itemID, equipSlot)
     -- time. Setting an attribute is safe out of combat and the guard above
     -- returns before it in combat.
     btn:SetScript("PreClick", function(self, button, down)
-        if InCombatLockdown() or button ~= "LeftButton" then return end
-        local currentItemID = GetInventoryItemID("player", equipSlot)
+        if InCombatLockdown() then return end
+        if button ~= nil and button ~= "LeftButton" then return end
+        if down ~= nil and down ~= GetUseKeyDown() then return end
+        local okInv, currentItemID = pcall(GetInventoryItemID, "player", equipSlot)
+        if not okInv or not QR.IsPublicPositiveInt(currentItemID) then
+            currentItemID = nil
+        end
         if currentItemID == itemID then
-            self:SetAttribute("macrotext", string_format("/use %d", equipSlot))
+            self:SetAttribute("macrotext", string_format("/use %s%d", cond, equipSlot))
+            if savedEquipment[equipSlot] then
+                pendingRestore = true
+            end
             return
         end
         if currentItemID and not savedEquipment[equipSlot] then
             savedEquipment[equipSlot] = currentItemID
-            pendingRestore = true
             QR:Debug(string_format("Saved equipment slot %d: item %d", equipSlot, currentItemID))
         end
         swappedEquipment[equipSlot] = itemID
-        -- Equip only. A macro runs all its lines in one frame, but the item
-        -- does not reach the slot until the server answers, so a "/use SLOT"
-        -- on the next line acts on whatever was in the slot before -- the old
-        -- cloak, or nothing, which is where "item not found" came from.
-        -- Reported from the client: the first click always failed and the
-        -- second always worked. So the first click equips and says so, and the
-        -- click after it teleports through the branch above.
-        self:SetAttribute("macrotext", string_format("/equip item:%d", itemID))
+        if savedEquipment[equipSlot] then
+            pendingRestore = true
+        end
+        -- Equip only on first click
+        self:SetAttribute("macrotext", string_format("/equip %sitem:%d", cond, itemID))
         local itemName
         if C_Item and C_Item.GetItemInfo then
-            itemName = C_Item.GetItemInfo(itemID)
+            local okName, name = pcall(C_Item.GetItemInfo, itemID)
+            if okName and QR.IsPublicString(name) then
+                itemName = name
+            end
         end
         QR:Print(string_format(QR.L["EQUIP_THEN_CLICK_AGAIN"],
             itemName or ("item:" .. itemID)))
     end)
 
     btn:SetAttribute("type", "macro")
-    btn:SetAttribute("macrotext", string_format("/equip item:%d\n/use %d", itemID, equipSlot))
+    btn:SetAttribute("macrotext", string_format("/equip %sitem:%d\n/use %s%d", cond, itemID, cond, equipSlot))
     btn.teleportID = itemID
     btn.sourceType = "equipped"
     btn.equipSlot = equipSlot
@@ -483,7 +579,9 @@ function SecureButtons:ConfigureButton(btn, id, sourceType, teleportData)
     btn:SetScript("PostClick", nil)
     btn.equipSlot = nil
     btn.qrAfterUse = nil
+    btn.qrOnRightClick = nil
     btn:SetAttribute("type", nil)
+    btn:SetAttribute("type1", nil)
     btn:SetAttribute("macrotext", nil)
     btn:SetAttribute("spell", nil)
     btn:SetAttribute("toy", nil)
@@ -491,6 +589,7 @@ function SecureButtons:ConfigureButton(btn, id, sourceType, teleportData)
     btn:SetAttribute("house-neighborhood-guid", nil)
     btn:SetAttribute("house-guid", nil)
     btn:SetAttribute("house-plot-id", nil)
+    btn:SetAttribute("useOnKeyDown", GetUseKeyDown())
     -- Right/middle clicks are reserved for navigation/context actions.
     -- nil would fall back to the unqualified teleport action.
     btn:SetAttribute("*type2", "")
@@ -547,25 +646,118 @@ function SecureButtons:ConfigureButton(btn, id, sourceType, teleportData)
             btn._qrCombatVisibility = true
         end
         btn:SetScript("PostClick", function(self, button, down)
+            if button == "RightButton" then
+                if down ~= true and type(self.qrOnRightClick) == "function" then
+                    PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+                    self.qrOnRightClick(self)
+                end
+                return
+            end
+            if (button ~= nil and button ~= "LeftButton") or (down ~= nil and down ~= GetUseKeyDown()) then
+                return
+            end
             PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
             QR:Debug(string_format("SecureButton clicked: %s id=%s type=%s btn=%s down=%s",
                 tostring(self.sourceType), tostring(self.teleportID),
                 tostring(self:GetAttribute("type")), tostring(button), tostring(down)))
-            -- An owner (the Quick Teleports popup) closes after a use. The
-            -- first click on an unworn equippable only equips it, so the
-            -- owner stays open for the second click that teleports.
             local macro = self:GetAttribute("macrotext")
             local equipOnly = self.equipSlot and type(macro) == "string" and macro:find("^/equip") ~= nil
-            if button == "LeftButton" and not equipOnly then
-                -- An opt-in observation: a refusal right after this click is
-                -- filed with the teleport that was clicked.
+            if not equipOnly then
                 local DC = QR.DataCollection
                 if DC and DC.NoteButtonUse then pcall(DC.NoteButtonUse, DC, self.teleportID, self.sourceType) end
                 if type(self.qrAfterUse) == "function" then self.qrAfterUse(self) end
             end
         end)
+        self:UpdateCooldown(btn, id, sourceType)
     end
     return ok
+end
+
+--- Update a secure button's native CooldownFrame sweep.
+function SecureButtons:UpdateCooldown(btn, id, sourceType)
+    if not btn or not btn.cooldown then return end
+    if QR.CooldownTracker and QR.CooldownTracker.ApplyToCooldownFrame then
+        local active = QR.CooldownTracker:ApplyToCooldownFrame(btn.cooldown, id, sourceType)
+        if active then
+            btn.cooldown:Show()
+        else
+            local cd = QR.CooldownTracker:GetCooldown(id, sourceType)
+            if cd and (not cd.ready or cd.durationObj) then
+                btn.cooldown:Show()
+            else
+                btn.cooldown:Hide()
+            end
+        end
+    end
+end
+
+--- Update the global Bindings.xml keybind button (QuickRouteNextStepButton)
+-- for the current active step. Prefix teleport macros with [nocombat] so a
+-- stale keybind cannot fire in combat if the player zoned into combat.
+-- @param step table|nil Current step table, or nil on arrival/dismiss
+function SecureButtons:UpdateNextStepBinding(step)
+    local nextBtn = self.nextStepButton
+    if not nextBtn or InCombatLockdown() then return end
+
+    nextBtn:SetScript("PreClick", nil)
+    nextBtn:SetScript("PostClick", nil)
+    nextBtn.equipSlot = nil
+    nextBtn.qrAfterUse = nil
+    nextBtn.qrOnRightClick = nil
+    nextBtn:SetAttribute("type", nil)
+    nextBtn:SetAttribute("type1", nil)
+    nextBtn:SetAttribute("*type2", nil)
+    nextBtn:SetAttribute("*type3", nil)
+    nextBtn:SetAttribute("macrotext", nil)
+    nextBtn:SetAttribute("spell", nil)
+    nextBtn:SetAttribute("toy", nil)
+    nextBtn:SetAttribute("item", nil)
+    nextBtn:SetAttribute("house-neighborhood-guid", nil)
+    nextBtn:SetAttribute("house-guid", nil)
+    nextBtn:SetAttribute("house-plot-id", nil)
+    nextBtn:SetAttribute("useOnKeyDown", GetUseKeyDown())
+
+    if not step then
+        return
+    end
+
+    if step.type == "teleport" and step.teleportID then
+        local id, st = step.teleportID, step.sourceType
+        if type(id) ~= "number" or id ~= math_floor(id) or id <= 0 or id >= math_huge then
+            return
+        end
+        if id == 1233637 then
+            local ok = self:ConfigureButton(nextBtn, id, st, step.teleportData)
+            if not ok then
+                nextBtn:SetAttribute("type", nil)
+            end
+        elseif st == "spell" then
+            local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
+            local name = info and info.name
+            if QR.IsPublicString(name) and name ~= "" and not name:find("[\r\n]") then
+                nextBtn:SetAttribute("type", "macro")
+                nextBtn:SetAttribute("macrotext", "/cast [nocombat] " .. name)
+            end
+        elseif st == "toy" then
+            nextBtn:SetAttribute("type", "macro")
+            nextBtn:SetAttribute("macrotext", "/use [nocombat] item:" .. tostring(id))
+        else
+            local itemData = QR.TeleportItemsData and QR.TeleportItemsData[id]
+            if itemData and itemData.equipSlot then
+                self:ConfigureForEquippable(nextBtn, id, itemData.equipSlot, true)
+            else
+                nextBtn:SetAttribute("type", "macro")
+                nextBtn:SetAttribute("macrotext", "/use [nocombat] item:" .. tostring(id))
+            end
+        end
+    else
+        -- Non-teleport step: PostClick sets navigation waypoint
+        nextBtn:SetScript("PostClick", function(_, button, down)
+            if button == "LeftButton" and down == GetUseKeyDown() and QR.RouteTracker then
+                QR.RouteTracker:SetWaypoint()
+            end
+        end)
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -598,8 +790,13 @@ function SecureButtons:RegisterCombatEvents()
     QR:RegisterCombatCallback(
         nil,  -- no enter-combat action needed
         function()  -- leave combat
+            if SecureButtons._pendingSyncKeyDown then
+                SecureButtons:SyncUseKeyDown()
+            end
             -- Combat ended, release pending buttons
             SecureButtons:ReleasePendingButtons()
+            -- Re-sync overlays after combat
+            SecureButtons:SyncOverlaysNow()
             -- Call all registered combat end callbacks
             for _, callback in ipairs(SecureButtons.combatEndCallbacks) do
                 local success, err = pcall(callback)
@@ -643,7 +840,7 @@ function SecureButtons:AttachOverlay(btn, targetFrame, scrollFrame, xOffset, anc
     btn:SetScript("OnUpdate", nil)
 
     -- Register in centralized tracking table
-    activeOverlays[btn] = {
+    local info = {
         stepFrame = targetFrame,
         scrollFrame = scrollFrame or nil,
         xOffset = xOffset,
@@ -652,6 +849,10 @@ function SecureButtons:AttachOverlay(btn, targetFrame, scrollFrame, xOffset, anc
         lastX = nil,
         lastY = nil,
     }
+    activeOverlays[btn] = info
+
+    -- Synchronously apply initial position to eliminate 100ms stale-position flash
+    SyncOverlayPosition(btn, info)
 
     -- Ensure manager frame exists and is running
     if not overlayManagerFrame then
@@ -722,9 +923,32 @@ local restoreTimer = nil
 restoreFrame:RegisterEvent("ZONE_CHANGED")
 restoreFrame:RegisterEvent("ZONE_CHANGED_INDOORS")
 restoreFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-restoreFrame:SetScript("OnEvent", function(self, event)
+if restoreFrame.RegisterUnitEvent then
+    local okUnit = pcall(restoreFrame.RegisterUnitEvent, restoreFrame, "UNIT_SPELLCAST_SUCCEEDED", "player")
+    if not okUnit then
+        pcall(restoreFrame.RegisterEvent, restoreFrame, "UNIT_SPELLCAST_SUCCEEDED")
+    end
+else
+    pcall(restoreFrame.RegisterEvent, restoreFrame, "UNIT_SPELLCAST_SUCCEEDED")
+end
+restoreFrame:SetScript("OnEvent", function(self, event, unit, _, spellID)
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if (issecretvalue and issecretvalue(unit)) or unit ~= "player" then return end
+        if issecretvalue and issecretvalue(spellID) then return end
+        for slotNum, itemID in pairs(swappedEquipment) do
+            if C_Item and C_Item.GetItemSpell then
+                local _, itemSpellID = C_Item.GetItemSpell(itemID)
+                if itemSpellID and not (issecretvalue and issecretvalue(itemSpellID)) and itemSpellID == spellID then
+                    if savedEquipment[slotNum] then
+                        pendingRestore = true
+                    end
+                    break
+                end
+            end
+        end
+        return
+    end
     -- Delay slightly to ensure the teleport is complete
-    -- Use a single timer to prevent multiple queued restores
     if pendingRestore then
         if restoreTimer then
             restoreTimer:Cancel()
