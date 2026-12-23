@@ -185,7 +185,9 @@ function Catalog:GetDisplayName(entry)
     if not entry.questID and finite(entry.npcID) then
         self._npcNames = self._npcNames or {}
         local cached = self._npcNames[entry.npcID]
-        if cached then
+        if cached == false then
+            return entry.name
+        elseif cached then
             entry.localizedSearchName = lower(cached)
             return cached
         end
@@ -195,6 +197,7 @@ function Catalog:GetDisplayName(entry)
         if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then
             self._npcNames[entry.npcID] = name
         else
+            self._npcNames[entry.npcID] = false
             name = nil
         end
     end

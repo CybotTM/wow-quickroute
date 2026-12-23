@@ -1,6 +1,5 @@
--- Compact branding inside Blizzard's shared settings header. The scrolling
--- settings list remains native, and every shared-header change is restored
--- when another category, search results, or a closed panel takes its place.
+-- SettingsHeader.lua
+-- Clean, unobtrusive header inside Blizzard's Settings Panel for QuickRoute.
 local ADDON_NAME, QR = ...
 local CreateFrame = CreateFrame
 local string_format = string.format
@@ -8,9 +7,8 @@ local pairs, ipairs, pcall, type, unpack = pairs, ipairs, pcall, type, unpack
 
 QR.SettingsHeader = { registrations = setmetatable({}, { __mode = "k" }) }
 local SettingsHeader = QR.SettingsHeader
-local HEADER_HEIGHT = 116
-local GUTTER = 150
-local SITE_URL = "github.com/CybotTM/wow-quickroute"
+local HEADER_HEIGHT = 96
+local GUTTER = 160
 local DIVIDER_ATLAS = "Options_HorizontalDivider"
 
 function SettingsHeader:GetStatusData()
@@ -19,7 +17,8 @@ function SettingsHeader:GetStatusData()
     local author = (meta and meta(ADDON_NAME, "Author")) or "Sebastian Mendel"
     local tomtomFound = QR.WaypointIntegration and QR.WaypointIntegration:HasTomTom() or false
     return {
-        version = version, author = author, site = SITE_URL,
+        version = version,
+        author = author,
         tomtomFound = tomtomFound,
         tomtomVersion = tomtomFound and meta and meta("TomTom", "Version") or nil,
         teleportCount = QR.PlayerInventory and QR.PlayerInventory:GetTeleportCount() or 0,
@@ -30,16 +29,17 @@ function SettingsHeader:FormatTomTom(data)
     local L = QR.L
     if data.tomtomFound then
         if data.tomtomVersion and data.tomtomVersion ~= "" then
-            return string_format(L["SETTINGS_TOMTOM_FOUND_VERSION"], data.tomtomVersion)
+            local ver = data.tomtomVersion:gsub("^[vV]", "")
+            return string_format(L["SETTINGS_TOMTOM_FOUND_VERSION"], ver)
         end
         return L["SETTINGS_TOMTOM_FOUND"]
     end
-    return L["SETTINGS_TOMTOM_MISSING"]
+    return nil
 end
 
-local function Text(parent, template, y, height)
+local function CreateHeaderText(parent, template, y, height)
     local text = parent:CreateFontString(nil, "OVERLAY", template)
-    text:SetPoint("TOPLEFT", parent, "TOPLEFT", 94, y)
+    text:SetPoint("TOPLEFT", parent, "TOPLEFT", 86, y)
     text:SetPoint("RIGHT", parent, "RIGHT", -GUTTER, 0)
     text:SetHeight(height)
     text:SetJustifyH("LEFT")
@@ -53,71 +53,67 @@ QuickRouteSettingsHeaderMixin = {}
 function QuickRouteSettingsHeaderMixin:OnLoad()
     if self.Logo then return end
     self:SetHeight(HEADER_HEIGHT)
-    local background = self:CreateTexture(nil, "BACKGROUND")
-    -- Blizzard_SettingsPanel.xml places Container 16px right of CategoryList
-    -- and at y=-76, while Options_InnerFrame starts at y=-64. Fill those
-    -- surrounding gutters without shifting content or the native Defaults.
-    background:SetPoint("TOPLEFT", self, "TOPLEFT", -16, 12)
-    background:SetPoint("BOTTOMRIGHT", self, "BOTTOMRIGHT", 0, 0)
-    background:SetColorTexture(0.035, 0.05, 0.08, 0.78)
-
-    -- Retain the travel-network motif quietly behind the readable text.
-    local points = { { 178, 99 }, { 287, 64 }, { 396, 17 }, { 515, 88 } }
-    for index = 1, #points - 1 do
-        local a, b = points[index], points[index + 1]
-        local line = self:CreateLine(nil, "ARTWORK")
-        line:SetThickness(1)
-        line:SetColorTexture(0.8, 0.66, 0.2, 0.20)
-        line:SetStartPoint("TOPLEFT", self, a[1], -a[2])
-        line:SetEndPoint("TOPLEFT", self, b[1], -b[2])
-    end
-    for _, point in ipairs(points) do
-        local dot = self:CreateTexture(nil, "ARTWORK")
-        dot:SetTexture("Interface\\COMMON\\Indicator-Gray")
-        dot:SetVertexColor(0.35, 0.85, 0.9, 0.35)
-        dot:SetSize(6, 6)
-        dot:SetPoint("CENTER", self, "TOPLEFT", point[1], -point[2])
-    end
 
     local logo = self:CreateTexture(nil, "ARTWORK")
-    logo:SetSize(72, 72)
-    logo:SetPoint("TOPLEFT", self, "TOPLEFT", 10, -18)
+    logo:SetSize(64, 64)
+    logo:SetPoint("TOPLEFT", self, "TOPLEFT", 12, -16)
     logo:SetTexture(QR.LOGO_PATH or "Interface\\Icons\\INV_Misc_Map02")
+    if logo.SetTexCoord then
+        logo:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
     self.Logo = logo
 
-    self.Title = Text(self, "GameFontNormalHuge", -8, 26)
+    self.Title = CreateHeaderText(self, "GameFontNormalHuge", -10, 26)
     self.Title:SetText(QR.L["ADDON_TITLE"])
-    self.MetaLine = Text(self, "GameFontHighlight", -36, 16)
-    self.Subtitle = Text(self, "GameFontHighlight", -55, 30)
-    self.Subtitle:SetWordWrap(true)
+    self.MetaLine = CreateHeaderText(self, "GameFontHighlightSmall", -38, 16)
+    self.Subtitle = CreateHeaderText(self, "GameFontHighlightSmall", -55, 16)
     self.Subtitle:SetText(QR.L["SETTINGS_HEADER_SUBTITLE"])
-    self.StatusText = Text(self, "GameFontNormal", -92, 16)
+    self.StatusText = CreateHeaderText(self, "GameFontNormalSmall", -74, 16)
 
-    -- Native Defaults stays at TOPRIGHT (-36, -16), 96x22. This independent
-    -- action uses the same right gutter below it and cannot cover status text.
-    local button = QR.CreateModernButton(self, 96, 22)
-    button:SetPoint("TOPRIGHT", self, "TOPRIGHT", -36, -50)
-    button:SetText(QR.L["TAB_ROUTE"] .. "  /qr")
-    button:SetScript("OnClick", function()
-        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-        if QR.MainFrame then QR.MainFrame:Show("route", "settings-header") end
+    -- Official Blizzard button positioned neatly in the right gutter below Defaults
+    local btn = CreateFrame("Button", nil, self, "UIPanelButtonTemplate")
+    btn:SetText(QR.L["OPEN_WAYFINDER"] or "Open Wayfinder")
+    local btnW = 128
+    if btn.GetFontString and btn:GetFontString() and btn:GetFontString().GetStringWidth then
+        btnW = math.max(128, (btn:GetFontString():GetStringWidth() or 0) + 24)
+    end
+    btn:SetSize(btnW, 22)
+    btn:SetPoint("TOPRIGHT", self, "TOPRIGHT", -36, -50)
+    btn:SetScript("OnClick", function()
+        if PlaySound and SOUNDKIT then
+            PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+        end
+        if _G.HideUIPanel and _G.SettingsPanel then
+            pcall(_G.HideUIPanel, _G.SettingsPanel)
+        elseif _G.SettingsPanel and _G.SettingsPanel.Hide then
+            pcall(_G.SettingsPanel.Hide, _G.SettingsPanel)
+        end
+        if QR.DestinationSearch and QR.DestinationSearch.Show then
+            QR.DestinationSearch:Show()
+        elseif QR.UI and QR.UI.Show then
+            QR.UI:Show("settings-header")
+        end
     end)
-    button:SetScript("OnEnter", function(owner)
+    btn:SetScript("OnEnter", function(owner)
         GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-        GameTooltip:SetText(QR.L["SETTINGS_OPEN_ROUTE"])
-        GameTooltip:AddLine(SITE_URL, 0.7, 0.85, 1)
-        QR.AddTooltipBranding(GameTooltip)
+        GameTooltip:SetText(QR.L["OPEN_WAYFINDER"] or "Open Wayfinder")
+        GameTooltip:AddLine(QR.L["SETTINGS_OPEN_WAYFINDER_TT"] or "Search any destination, dungeon, or service (/qr to)", 0.85, 0.85, 0.85, true)
         GameTooltip:Show()
     end)
-    button:SetScript("OnLeave", GameTooltip_Hide)
-    self.RouteButton = button
+    btn:SetScript("OnLeave", GameTooltip_Hide)
+    self.RouteButton = btn
 end
 
 function QuickRouteSettingsHeaderMixin:Refresh()
     local data, L = SettingsHeader:GetStatusData(), QR.L
-    self.MetaLine:SetText(string_format("%s %s  /  %s", L["SETTINGS_VERSION"], data.version, data.author))
-    self.StatusText:SetText(string_format("%s %s  /  %s: %d",
-        L["SETTINGS_TOMTOM"], SettingsHeader:FormatTomTom(data), L["SETTINGS_TELEPORTS_FOUND"], data.teleportCount))
+    self.MetaLine:SetText(string_format("%s %s  |  %s", L["SETTINGS_VERSION"], data.version, data.author))
+    local ttStatus = SettingsHeader:FormatTomTom(data)
+    if ttStatus then
+        self.StatusText:SetText(string_format("%s: %d  |  %s %s",
+            L["SETTINGS_TELEPORTS_FOUND"], data.teleportCount, L["SETTINGS_TOMTOM"], ttStatus))
+    else
+        self.StatusText:SetText(string_format("%s: %d", L["SETTINGS_TELEPORTS_FOUND"], data.teleportCount))
+    end
 end
 
 function QuickRouteSettingsHeaderMixin:Init()
@@ -182,8 +178,6 @@ function SettingsHeader:Update(panel, category)
     local divider = Divider(header)
     if not divider then self:Restore(panel); return end
     if not registration.frame then
-        -- Build only after locating native geometry. A missing API or failed
-        -- drawing operation leaves the native title and height untouched.
         local frame
         local ok = pcall(function()
             frame = CreateFrame("Frame", nil, header)

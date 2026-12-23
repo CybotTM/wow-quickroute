@@ -885,6 +885,10 @@ QR.StaticDungeonEntrances = {
     [Z.VAULTS_OF_ATAL_UTEK] = {
         { 1322, 0.4724, 0.6813, "Altar of Fangs", false },
         { 1320, 0.4723, 0.2286, "The Venomous Abyss", true },
+        -- DB2 AreaPOI 9031 (build 12.1.7.71586, ContinentID 2916, world
+        -- (6380.19, -10511.00)) projects to (0.5111, -0.0868), just north of
+        -- map 2509's top edge; clamped to 0.0100 inside [0, 1].
+        { 1324, 0.5111, 0.0100, "The Unbinding of Kith'ix", true },
     },
 }
 

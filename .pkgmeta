@@ -17,5 +17,12 @@ ignore:
   - docs
   - scripts
   - tests
+  - screenshots
+  - dist
+  - .pytest_cache
+  - __pycache__
+  - .gitattributes
+  - CHANGELOG.md
+  - "*.pyc"
   - "*.png"
 

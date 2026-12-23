@@ -173,7 +173,9 @@ T:run("Quest replanning: the global cooldown is not a readiness change", functio
         items = MockWoW.config.itemCooldowns,
         state = QTB.cooldownState,
         watches = MockWoW.config.questWatches,
+        questButtonMode = QR.db and QR.db.questButtonMode,
     }
+    if QR.db then QR.db.questButtonMode = "all" end
     MockWoW.config.inCombatLockdown = false
     MockWoW.config.baseTime = 1000000
     MockWoW.config.spellCooldowns, MockWoW.config.itemCooldowns = {}, {}
@@ -231,4 +233,5 @@ T:run("Quest replanning: the global cooldown is not a readiness change", functio
     MockWoW.config.inCombatLockdown = saved.combat
     MockWoW.config.questWatches = saved.watches
     MockWoW.config.questWaypoints, MockWoW.config.questTitles = saved.waypoints, saved.titles
+    if QR.db then QR.db.questButtonMode = saved.questButtonMode end
 end)

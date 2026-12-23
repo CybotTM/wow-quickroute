@@ -1,4 +1,4 @@
-local T, QR = ...
+local T, QR, MockWoW = ...
 
 local function isolated(body)
     local changes = {}
@@ -18,6 +18,7 @@ local function isolated(body)
         CurrentCharacterFilters = function() return false end }
     set(_G, "AllTheThings", att)
     set(_G, "ATTC", nil)
+    set(MockWoW.config.atlases, "common-icon-redx", true)
     set(panel, "acquisitionFrame", nil)
     set(panel, "frame", CreateFrame("Frame"))
     panel.frame:SetSize(560, 450)

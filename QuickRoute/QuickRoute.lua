@@ -19,7 +19,7 @@ QR.debugMode = false
 QR.IsForever = WOW_PROJECT_CAMELOT ~= nil and WOW_PROJECT_ID == WOW_PROJECT_CAMELOT
 
 -- Constants
-local DB_VERSION = 1
+local DB_VERSION = QR.DB_VERSION or 2
 local INIT_DELAY = 2
 
 -------------------------------------------------------------------------------
@@ -88,9 +88,11 @@ end
 --- Print and log a message (replaces direct print calls)
 -- @param msg string Message to print (can include WoW color codes)
 function QR:Print(msg)
-    print(msg)
+    if issecretvalue and issecretvalue(msg) then return end
+    local text = type(msg) == "string" and msg or tostring(msg)
+    print(text)
     -- Strip color codes for clean log storage
-    local cleanMsg = msg:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local cleanMsg = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     self:Log("INFO", cleanMsg)
 end
 
@@ -142,53 +144,45 @@ function QR:Initialize()
 
     -- Migration logic
     local currentVersion = tonumber(QuickRouteDB.dbVersion) or 0
+    if currentVersion < 2 then
+        -- v2 migration: unify teleport filter, atlas view, and default HUD mode
+        if QuickRouteDB.availabilityFilter ~= nil and QuickRouteDB.atlasFilter == nil then
+            QuickRouteDB.atlasFilter = QR.LegacyFilterToAtlas
+                and QR.LegacyFilterToAtlas(QuickRouteDB.availabilityFilter) or "owned"
+        end
+        if QuickRouteDB.miniPanelView ~= nil and QuickRouteDB.atlasView == nil then
+            QuickRouteDB.atlasView = QuickRouteDB.miniPanelView
+        end
+        if QuickRouteDB.routeViewMode == nil then
+            QuickRouteDB.routeViewMode = "compact"
+        end
+        -- Clamp legacy window offsets if resized windows would exceed viewport
+        local mx, my = QuickRouteDB.mainFrameX, QuickRouteDB.mainFrameY
+        if (mx ~= nil and not (QR.IsPublicNumber(mx) and math.abs(mx) <= 2000))
+            or (my ~= nil and not (QR.IsPublicNumber(my) and math.abs(my) <= 2000)) then
+            QuickRouteDB.mainFrameX = nil
+            QuickRouteDB.mainFrameY = nil
+        end
+    end
     if currentVersion < DB_VERSION then
-        -- Future migrations go here
-        -- if currentVersion < 1 then ... end
-        -- if currentVersion < 2 then ... end
         QuickRouteDB.dbVersion = DB_VERSION
     end
 
     -- Set defaults for missing keys (also validates types for existing keys)
-    local defaults = {
-        showMinimap = true,
-        considerCooldowns = true,
-        waypointPriority = "mappin",  -- "mappin", "quest", "tomtom"
-        autoWaypoint = false,  -- Auto-set TomTom/native waypoint for first route step
-        autoDestination = true,       -- Auto-show route on quest tracking change
-        maxCooldownHours = 24,        -- Max cooldown filter (24 = no limit)
-        loadingScreenTime = 5,        -- Loading screen time in seconds
-        windowScale = 1.0,            -- Window scale (1.0 = 100%)
-        availabilityFilter = "all",   -- Teleport panel filter: "all", "available", "ready"
-        useIconButtons = false,       -- Replace button text with icons
-        sidebarCollapsed = false,     -- Map sidebar collapsed state
-        activeTab = "route",          -- Last active tab in unified window
-        groupByDestination = false,   -- Group teleports by destination
-        miniPanelView = "tiles",      -- Quick Teleports popup: "tiles", "table" or "journal"
-        multiRouteTrips = {},        -- Pending trips, partitioned by character
-        currencyVendors = {},         -- Verified merchant observations, partitioned by character
-        hearthstoneBinds = {},        -- Observed inn bindings, partitioned by character
-        diagnosticTrace = false,      -- Persist a diagnostic trace (Modules/Diagnostics.lua)
-        dataCollection = false,       -- Opt-in: record observations into SavedVariables
-        saveReminder = true,          -- Offer a reload while trace/survey/observation data is unsaved
-        saveReminderMinutes = 20,     -- Minutes between save reminders
-        saveReminderTimeout = 30,     -- Seconds a save reminder stays without interaction
-    }
+    local defaults = QR.DEFAULTS or {}
     for k, v in pairs(defaults) do
         if QuickRouteDB[k] == nil or type(QuickRouteDB[k]) ~= type(v) then
-            QuickRouteDB[k] = v
+            if type(v) == "table" then
+                QuickRouteDB[k] = {}
+            else
+                QuickRouteDB[k] = v
+            end
         end
     end
 
     -- SavedVariables can outlive old settings ranges or be edited externally.
     -- Reject nonfinite values before passing them to frame APIs or graph costs.
-    local ranges = {
-        windowScale = { 0.75, 1.5 },
-        loadingScreenTime = { 0, 30 },
-        maxCooldownHours = { 1, 24 },
-        saveReminderMinutes = { 5, 120 },
-        saveReminderTimeout = { 10, 120 },
-    }
+    local ranges = QR.DB_RANGES or {}
     for key, range in pairs(ranges) do
         local value = QuickRouteDB[key]
         if value ~= value or value == math.huge or value == -math.huge then
@@ -196,14 +190,48 @@ function QR:Initialize()
         end
         QuickRouteDB[key] = math.max(range[1], math.min(range[2], value))
     end
-    local choices = {
-        activeTab = { route = true, teleports = true },
-        waypointPriority = { mappin = true, quest = true, tomtom = true },
-        availabilityFilter = { all = true, available = true, ready = true },
-        miniPanelView = { tiles = true, table = true, journal = true },
-    }
+    local choices = QR.DB_CHOICES or {}
     for key, allowed in pairs(choices) do
         if not allowed[QuickRouteDB[key]] then QuickRouteDB[key] = defaults[key] end
+    end
+    -- Keep legacy aliases aligned with canonical v2 fields
+    if QR.AtlasFilterToLegacy then
+        QuickRouteDB.availabilityFilter = QR.AtlasFilterToLegacy(QuickRouteDB.atlasFilter)
+    end
+    QuickRouteDB.miniPanelView = QuickRouteDB.atlasView
+
+    -- Sanitize nested / non-DEFAULTS SavedVariables stores against tampering/corruption
+    if QuickRouteDB.windowPositions ~= nil and type(QuickRouteDB.windowPositions) ~= "table" then
+        QuickRouteDB.windowPositions = {}
+    end
+    if QuickRouteDB.trackerPosition ~= nil and type(QuickRouteDB.trackerPosition) ~= "table" then
+        QuickRouteDB.trackerPosition = nil
+    end
+    if QuickRouteDB.minimapAngle ~= nil and not QR.IsPublicNumber(QuickRouteDB.minimapAngle) then
+        QuickRouteDB.minimapAngle = nil
+    end
+    if QuickRouteDB.lastDestination ~= nil then
+        local ld = QuickRouteDB.lastDestination
+        if type(ld) ~= "table" or not QR.IsPublicPositiveInt(ld.mapID) then
+            QuickRouteDB.lastDestination = nil
+        end
+    end
+    if type(QuickRouteDB.recentDestinations) == "table" then
+        local cleanRecent = {}
+        for _, entry in ipairs(QuickRouteDB.recentDestinations) do
+            if type(entry) == "table" and QR.IsPublicString(entry.name) and entry.name ~= "" then
+                table.insert(cleanRecent, entry)
+            end
+        end
+        QuickRouteDB.recentDestinations = cleanRecent
+    else
+        QuickRouteDB.recentDestinations = {}
+    end
+    if QuickRouteDB.errors ~= nil and type(QuickRouteDB.errors) ~= "table" then
+        QuickRouteDB.errors = {}
+    end
+    if QuickRouteDB.refreshes ~= nil and type(QuickRouteDB.refreshes) ~= "table" then
+        QuickRouteDB.refreshes = {}
     end
 
     self.db = QuickRouteDB
@@ -238,35 +266,34 @@ function QR:OnPlayerLogin()
         end
 
         local steps = {
-            { "TravelRequirements", function() QR.TravelRequirements:Initialize() end },
-            { "Hearthstone",        function() QR.Hearthstone:Initialize() end },
-            { "TeleportDestinations", function() QR.TeleportDestinations:Initialize() end },
-            { "Graph",              function() QR:InitializeGraph() end },
-            { "PlayerTeleports",    function() QR:ScanPlayerTeleports() end },
-            { "InventoryCombat",    function() QR.PlayerInventory:RegisterCombatCallback() end },
-            { "SecureButtons",      function() QR.SecureButtons:Initialize() end },
-            { "WaypointIntegration",function() QR.WaypointIntegration:Initialize() end },
-            { "MainFrame",          function() QR.MainFrame:Initialize() end },
-            { "UI",                 function() QR.UI:Initialize() end },
-            { "RouteTracker",       function() QR.RouteTracker:Initialize() end },
-            { "TeleportPanel",      function() QR.TeleportPanel:Initialize() end },
-            { "MinimapButton",      function() QR.MinimapButton:Initialize() end },
-            { "MiniTeleportPanel",  function() QR.MiniTeleportPanel:Initialize() end },
-            { "MapSidebar",         function() QR.MapSidebar:Initialize() end },
-            { "MapTeleportButton",  function() QR.MapTeleportButton:Initialize() end },
-            { "QuestTeleportBtns",  function() QR.QuestTeleportButtons:Initialize() end },
-            { "POIRouting",         function() QR.POIRouting:Initialize() end },
-            { "EJButton",           function() if QR.EncounterJournalButton then QR.EncounterJournalButton:Initialize() end end },
-            { "CurrencyPopupBtn",   function() if QR.CurrencyPopupButton then QR.CurrencyPopupButton:Initialize() end end },
-            { "DungeonPicker",      function() QR.DungeonPicker:Initialize() end },
-            { "DestinationSearch",  function() QR.DestinationSearch:Initialize() end },
-            { "DungeonTravelOffer", function() QR.DungeonTravelOffer:Initialize() end },
-            { "ServiceRouter",      function() QR.ServiceRouter:Initialize() end },
-            { "MultiRoute",         function() QR.MultiRoute:Initialize() end },
-            { "SettingsPanel",      function() QR.SettingsPanel:Initialize() end },
-            { "ZoneSurvey",         function() QR.ZoneSurvey:Initialize() end },
-            { "Diagnostics",        function() QR.Diagnostics:Initialize() end },
-            { "DataCollection",     function() QR.DataCollection:Initialize() end },
+            { "TravelRequirements",   function() if QR.TravelRequirements then QR.TravelRequirements:Initialize() end end },
+            { "Hearthstone",          function() if QR.Hearthstone then QR.Hearthstone:Initialize() end end },
+            { "TeleportDestinations", function() if QR.TeleportDestinations then QR.TeleportDestinations:Initialize() end end },
+            { "Graph",                function() QR:InitializeGraph() end },
+            { "PlayerTeleports",      function() QR:ScanPlayerTeleports() end },
+            { "InventoryCombat",      function() if QR.PlayerInventory then QR.PlayerInventory:RegisterCombatCallback() end end },
+            { "SecureButtons",        function() if QR.SecureButtons then QR.SecureButtons:Initialize() end end },
+            { "WaypointIntegration",  function() if QR.WaypointIntegration then QR.WaypointIntegration:Initialize() end end },
+            { "MainFrame",            function() if QR.MainFrame then QR.MainFrame:Initialize() end end },
+            { "UI",                   function() if QR.UI then QR.UI:Initialize() end end },
+            { "RouteTracker",         function() if QR.RouteTracker then QR.RouteTracker:Initialize() end end },
+            { "TeleportPanel",        function() if QR.TeleportPanel then QR.TeleportPanel:Initialize() end end },
+            { "MinimapButton",        function() if QR.MinimapButton then QR.MinimapButton:Initialize() end end },
+            { "WorldMapIntegration",  function() if QR.WorldMapIntegration then QR.WorldMapIntegration:Initialize() end end },
+            { "ContextMenus",         function() if QR.ContextMenus then QR.ContextMenus:Initialize() end end },
+            { "QuestTeleportBtns",    function() if QR.QuestTeleportButtons then QR.QuestTeleportButtons:Initialize() end end },
+            { "POIRouting",           function() if QR.POIRouting then QR.POIRouting:Initialize() end end },
+            { "EJButton",             function() if QR.EncounterJournalButton then QR.EncounterJournalButton:Initialize() end end },
+            { "CurrencyPopupBtn",     function() if QR.CurrencyPopupButton then QR.CurrencyPopupButton:Initialize() end end },
+            { "DestinationSearch",    function() if QR.DestinationSearch then QR.DestinationSearch:Initialize() end end },
+            { "DungeonTravelOffer",   function() if QR.DungeonTravelOffer then QR.DungeonTravelOffer:Initialize() end end },
+            { "ServiceRouter",        function() if QR.ServiceRouter then QR.ServiceRouter:Initialize() end end },
+            { "MultiRoute",           function() if QR.MultiRoute then QR.MultiRoute:Initialize() end end },
+            { "PhasePanel",           function() if QR.PhasePanel then QR.PhasePanel:Initialize() end end },
+            { "SettingsPanel",        function() if QR.SettingsPanel then QR.SettingsPanel:Initialize() end end },
+            { "ZoneSurvey",           function() if QR.ZoneSurvey then QR.ZoneSurvey:Initialize() end end },
+            { "Diagnostics",          function() if QR.Diagnostics then QR.Diagnostics:Initialize() end end },
+            { "DataCollection",       function() if QR.DataCollection then QR.DataCollection:Initialize() end end },
         }
         for _, step in ipairs(steps) do
             local ok, err = pcall(step[2])
@@ -361,7 +388,7 @@ do
     local combatFrame = CreateFrame("Frame")
     combatFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
     combatFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-    combatFrame:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+    pcall(combatFrame.RegisterEvent, combatFrame, "ADDON_RESTRICTION_STATE_CHANGED")
     combatFrame:SetScript("OnEvent", function(_, event)
         if event == "PLAYER_REGEN_DISABLED" then
             QR.inCombat = true
@@ -408,56 +435,68 @@ if QR.debugMode then
     _G.QuickRoute = QR
 end
 
--- Help command
+-- Help command (clean user-facing summary; dev tools live under /qr dev)
 local function PrintHelp()
-    print("|cFF00FF00QuickRoute|r - Commands:")
-    print("  /qr - Toggle pathfinder window")
-    print("  /qr show - Show window")
-    print("  /qr hide - Hide window")
-    print("  /qr settings - Open settings panel")
-    print("  /qr minimap - Toggle minimap button")
-    print("  /qr debug - Toggle debug mode")
-    print("  /qr priority mappin|quest|tomtom - Set waypoint source priority")
-    print("  /qr autowaypoint - Toggle auto-waypoint")
-    print("  /qrdebug - Show waypoint detection info")
-    print("  /qrdebug copy - Copy full debug info (markdown for bug reports)")
-    print("  /qrteleports - Toggle the teleport inventory")
-    print("  /qrdungeons - Toggle the dungeon and raid picker")
-    print("  /qrinv - Show available teleports")
-    print("  /qrcd - Show teleport cooldowns")
-    print("  /qrwp - Calculate path to current waypoint")
-    print("  /qrverifymap [mapID] - What the client and the addon each say about a map")
-    print("  /qrwpcost - What resolving each tracked quest's waypoint costs, cold and warm")
-    print("  /qrpath <mapID> <x> <y> - Calculate path to coordinates")
-    print("  /qr ah - Route to nearest Auction House")
-    print("  /qr bank - Route to nearest Bank")
-    print("  /qr void - Route to nearest Void Storage")
-    print("  /qr craft - Route to nearest Crafting Table")
-    QR:Print("  /qr currency <ID or name> - Route to fastest known currency vendor")
-    QR:Print("  /qr multi - Plan a trip through pasted or TomTom waypoints")
-    print("  /qrdata [on||off||clear] - Local travel observations (stay on this computer)")
-    print("  /qrscreenshot [all|route|teleport|search|mini] - Take UI screenshots")
-    print("  /qrextract [zones|quests|portals|continent] - Extract data for development")
-    QR:Print(QR.L["QUEST_ROUTE_USAGE"])
-    QR:Print("/qr phases - " .. QR.L["PHASE_TITLE"])
-    print("  Development: /qrscan, /qrgraph, /qrzone, /qrdebugpath, /qrtest graph")
+    local L = QR.L or {}
+    QR:Print("|cFFFFD100QuickRoute|r — " .. (L["HELP_COMMANDS_HEADER"] or "Commands:"))
+    QR:Print("  /qr  — " .. (L["HELP_CMD_TOGGLE"] or "Toggle QuickRoute route / Live Travel Strip"))
+    QR:Print("  /qr to <place>  — " .. (L["HELP_CMD_TO"] or "Find fastest route to a destination"))
+    QR:Print("  /qr tp||atlas  — " .. (L["HELP_CMD_ATLAS"] or "Toggle Teleport Atlas"))
+    QR:Print("  /qr compact||window  — " .. (L["HELP_CMD_VIEW"] or "Switch Live Travel Strip / Route Drawer"))
+    QR:Print("  /qr ah||bank||void||craft  — " .. (L["HELP_CMD_SERVICE"] or "Route to nearest service"))
+    QR:Print("  /qr currency <name||ID>  — " .. (L["HELP_CMD_CURRENCY"] or "Route to currency vendor"))
+    QR:Print("  /qr multi  — " .. (L["HELP_CMD_MULTI"] or "Plan a multi-stop trip"))
+    QR:Print("  /qr phases  — " .. (L["HELP_CMD_PHASES"] or "Open zone phase / Zidormi controls"))
+    QR:Print("  /qr settings  — " .. (L["HELP_CMD_SETTINGS"] or "Open addon settings"))
+    QR:Print("  /qr dev  — " .. (L["HELP_CMD_DEV"] or "Developer & diagnostic tools"))
 end
 
 SLASH_QRHELP1 = "/qrhelp"
+QR.ShowSlashHelp = PrintHelp
 SlashCmdList["QRHELP"] = PrintHelp
+
+-------------------------------------------------------------------------------
+-- Global Keybinding Entry Points (Bindings.xml)
+-------------------------------------------------------------------------------
+function QuickRoute_OpenWayfinder()
+    if QR.DestinationSearch and QR.DestinationSearch.ToggleStandalone then
+        QR.DestinationSearch:ToggleStandalone()
+    elseif QR.MainFrame then
+        QR.MainFrame:Toggle("route", "keybind-wayfinder")
+    end
+end
+
+function QuickRoute_ToggleAtlas()
+    if QR.TeleportPanel and QR.TeleportPanel.Toggle then
+        QR.TeleportPanel:Toggle("keybind-atlas")
+    elseif QR.MainFrame then
+        QR.MainFrame:Toggle("teleports", "keybind-atlas")
+    end
+end
+
+function QuickRoute_ToggleTracker()
+    if QR.RouteTracker then
+        QR.RouteTracker:Toggle()
+        if QR.RouteTracker.isShowing and QR.UI and QR.UI.displayedResult then
+            QR.RouteTracker:Update(QR.UI.displayedResult)
+        end
+    end
+end
 
 -------------------------------------------------------------------------------
 -- Addon Compartment (WoW 10.x+) - minimap gear menu integration
 -------------------------------------------------------------------------------
 function QuickRoute_OnAddonCompartmentClick(addonName, buttonName)
     if buttonName == "RightButton" then
+        QuickRoute_ToggleAtlas()
+    elseif buttonName == "MiddleButton" then
+        QuickRoute_ToggleTracker()
+    elseif IsShiftKeyDown and IsShiftKeyDown() then
         if QR.MainFrame then
-            QR.MainFrame:Toggle("teleports", "addon-compartment-right")
+            QR.MainFrame:Toggle("route", "addon-compartment-shift")
         end
     else
-        if QR.MainFrame then
-            QR.MainFrame:Toggle("route", "addon-compartment-left")
-        end
+        QuickRoute_OpenWayfinder()
     end
 end
 
@@ -465,10 +504,11 @@ function QuickRoute_OnAddonCompartmentEnter(addonName, menuButtonFrame)
     local L = QR.L
     GameTooltip:SetOwner(menuButtonFrame, "ANCHOR_NONE")
     GameTooltip:SetPoint("TOPRIGHT", menuButtonFrame, "BOTTOMRIGHT", 0, 0)
-    GameTooltip:AddLine(L["ADDON_TITLE"])
-    GameTooltip:AddLine(L["TOOLTIP_MINIMAP_LEFT"], 0.7, 0.7, 0.7)
-    GameTooltip:AddLine(L["TOOLTIP_MINIMAP_RIGHT"], 0.7, 0.7, 0.7)
-    QR.AddTooltipBranding(GameTooltip)
+    GameTooltip:AddLine(L["ADDON_TITLE"], 1, 0.82, 0)
+    GameTooltip:AddLine(L["TOOLTIP_COMPARTMENT_LEFT"] or "Left-click: Open Wayfinder", 0.85, 0.85, 0.85)
+    GameTooltip:AddLine(L["TOOLTIP_COMPARTMENT_RIGHT"] or "Right-click: Toggle Teleport Atlas", 0.85, 0.85, 0.85)
+    GameTooltip:AddLine(L["TOOLTIP_COMPARTMENT_MIDDLE"] or "Middle-click: Toggle Live Travel Strip", 0.70, 0.82, 0.90)
+    GameTooltip:AddLine(L["TOOLTIP_COMPARTMENT_SHIFT_LEFT"] or "Shift+Left-click: Toggle Route Details Drawer", 0.70, 0.70, 0.70)
     GameTooltip:Show()
 end
 

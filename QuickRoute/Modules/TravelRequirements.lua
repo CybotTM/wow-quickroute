@@ -45,6 +45,10 @@ function TR:GetMapArtID(mapID)
     return self:GetLiveMapArtID(mapID) or self.phaseOverrides[mapID]
 end
 
+function TR:GetActivePhase(mapID)
+    return self:GetMapArtID(mapID)
+end
+
 --- Conditional replacements suppress older unconditional copies of the same
 -- transport. Otherwise a locked portal could be bypassed through legacy data.
 function TR:HasReplacement(fromMapID, toMapID, method)
@@ -594,12 +598,17 @@ end
 function TR:Initialize()
     if self.frame then return end
     local frame = CreateFrame("Frame")
-    for _, event in ipairs({ "QUEST_LOG_UPDATE", "PLAYER_LEVEL_UP", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD",
-        "CALENDAR_UPDATE_EVENT_LIST" }) do
-        frame:RegisterEvent(event)
+    for _, event in ipairs({ "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
+        pcall(frame.RegisterEvent, frame, event)
     end
+    pcall(frame.RegisterEvent, frame, "CALENDAR_UPDATE_EVENT_LIST")
     frame:SetScript("OnEvent", function(_, event)
-        if event == "CALENDAR_UPDATE_EVENT_LIST" then self.calendarReady = true end
+        if event == "CALENDAR_UPDATE_EVENT_LIST" then
+            self.calendarReady = true
+            if frame.UnregisterEvent then
+                pcall(frame.UnregisterEvent, frame, "CALENDAR_UPDATE_EVENT_LIST")
+            end
+        end
         -- Access requirements are evaluated live at search time; objective and
         -- calendar updates do not rebuild the entire retained transport graph.
         if (event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD") and QR.PathCalculator then

@@ -120,6 +120,8 @@ T:run("Quest shortcuts: walking-first routes never advertise a later teleport", 
     MockWoW.config.inCombatLockdown = false
     qtb:Initialize()
     local enabled = qtb.enabled
+    local savedMode = QR.db and QR.db.questButtonMode
+    if QR.db then QR.db.questButtonMode = "all" end
     qtb.enabled = true
     MockWoW.config.questWatches = { 123 }
     QR.WaypointIntegration.GetQuestWaypoint = function()
@@ -173,4 +175,5 @@ T:run("Quest shortcuts: walking-first routes never advertise a later teleport", 
     QR.CooldownTracker.GetCooldown = getCooldown
     MockWoW.config.questWatches = watches
     MockWoW.config.inCombatLockdown = combat
+    if QR.db then QR.db.questButtonMode = savedMode end
 end)

@@ -24,7 +24,7 @@ local function change(state)
     local cfg = MockWoW.config
     local saved = {
         map = cfg.currentMapID, x = cfg.playerX, y = cfg.playerY, super = cfg.superTrackedQuestID,
-        auto = QR.db.autoDestination, showing = QR.MainFrame.isShowing, tab = QR.MainFrame.activeTab,
+        auto = QR.db.autoDestination, showing = QR.MainFrame.isShowing, trackerShowing = QR.RouteTracker and QR.RouteTracker.isShowing, tab = QR.MainFrame.activeTab,
         show = QR.UI.Show, refresh = QR.UI.RefreshRoute, combat = cfg.inCombatLockdown,
         trace = QR.db.diagnosticTrace, store = QR.db.trace, pending = WI._pendingTriggers,
         unresolved = WI._unresolvedQuestID, retried = WI._retriedQuestID, tracked = WI._trackedQuestID,
@@ -38,6 +38,7 @@ local function change(state)
         cfg.currentMapID, cfg.playerX, cfg.playerY = state.map, state.x, state.y
         QR.db.autoDestination = state.auto ~= false
         QR.MainFrame.isShowing = state.windowOpen == true
+        if QR.RouteTracker then QR.RouteTracker.isShowing = state.windowOpen == true end
         QR.MainFrame.activeTab = "route"
         QR.db.diagnosticTrace = true
         QR.db.trace = nil
@@ -75,6 +76,7 @@ local function change(state)
     cfg.inCombatLockdown = saved.combat
     cfg.hasUserWaypoint, cfg.userWaypoint, QR.db.waypointPriority = saved.hasPin, saved.pin, saved.priority
     QR.db.autoDestination, QR.MainFrame.isShowing, QR.MainFrame.activeTab = saved.auto, saved.showing, saved.tab
+    if QR.RouteTracker then QR.RouteTracker.isShowing = saved.trackerShowing end
     QR.db.diagnosticTrace, QR.db.trace, WI._pendingTriggers = saved.trace, saved.store, saved.pending
     WI._unresolvedQuestID, WI._retriedQuestID = saved.unresolved, saved.retried
     WI._trackedQuestID = saved.tracked

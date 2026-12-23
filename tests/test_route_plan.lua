@@ -112,7 +112,8 @@ T:run("RoutePlan: the current step reads Now, has a gold node and a tinted row",
     t:assertTrue(current.node:IsShown(), "it has a node on the rail")
     local upcoming = UI.stepLabels[2]
     t:assertFalse(upcoming.highlight:IsShown(), "the next row is not tinted")
-    t:assertTrue(upcoming.label:GetText():find("^2%. ") ~= nil, "and keeps its number")
+    local upcomingText = (upcoming.label:GetText() or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    t:assertTrue(upcomingText:find("^2%. ") ~= nil, "and keeps its number")
     t:assertTrue(upcoming.rail:IsShown(), "the rail runs through the middle rows")
 end)
 

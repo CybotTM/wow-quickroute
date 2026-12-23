@@ -571,25 +571,21 @@ T:run("Combat: MainFrame closed via ESC does not reopen after combat", function(
     t:assertFalse(QR.MainFrame.isShowing, "MainFrame does not reopen after combat when it was closed")
 end)
 
-T:run("Combat: MainFrame open before combat reopens after combat", function(t)
+T:run("Combat: MainFrame releases overlays without closing or auto-reopening", function(t)
     ensureUIFrame()
 
-    -- Reset combat state
     QR.MainFrame.wasShowingBeforeCombat = false
 
-    -- Open the MainFrame
     QR.MainFrame:Show("route")
     t:assertTrue(QR.MainFrame.isShowing, "MainFrame is showing after Show()")
 
-    -- Enter combat - MainFrame should be hidden
     fireCombatEvent("PLAYER_REGEN_DISABLED")
-    t:assertFalse(QR.MainFrame.isShowing, "MainFrame hidden during combat")
-    t:assertTrue(QR.MainFrame.wasShowingBeforeCombat,
-        "wasShowingBeforeCombat is true when MainFrame was open before combat")
+    t:assertTrue(QR.MainFrame.isShowing, "MainFrame remains visible during combat in v4")
+    t:assertFalse(QR.MainFrame.wasShowingBeforeCombat, "wasShowingBeforeCombat stays false")
 
-    -- Leave combat - MainFrame should reopen
     fireCombatEvent("PLAYER_REGEN_ENABLED")
-    t:assertTrue(QR.MainFrame.isShowing, "MainFrame reopens after combat when it was open before")
+    t:assertTrue(QR.MainFrame.isShowing, "MainFrame stays visible after combat")
+    QR.MainFrame:Hide()
 end)
 
 T:run("Combat: MainFrame never opened does not appear after combat", function(t)
@@ -801,18 +797,20 @@ end)
 -- Route Layout Tests
 -------------------------------------------------------------------------------
 
-T:run("Route content: searchBox at top of content", function(t)
+T:run("Route content: clickable destination header and toolbar controls exist", function(t)
     resetState()
     ensureUIFrame()
 
     local frame = QR.UI.frame
-    t:assertNotNil(frame.searchBox, "searchBox exists")
+    t:assertNotNil(QR.MainFrame.destinationHeader, "clickable destinationHeader opens Wayfinder")
+    t:assertNil(frame.searchBox, "embedded searchBox moved to standalone Wayfinder")
     t:assertNil(frame.sourceDropdown, "sourceDropdown removed")
     t:assertNil(frame.dungeonButton, "dungeonButton removed")
     t:assertNotNil(frame.refreshButton, "refreshButton exists")
     t:assertNotNil(frame.copyDebugButton, "copyDebugButton exists")
     t:assertNotNil(frame.zoneDebugButton, "zoneDebugButton exists")
     t:assertNotNil(frame.timeLabel, "timeLabel exists")
+    t:assertNotNil(frame.emptyState, "emptyState exists")
     t:assertNotNil(frame.scrollFrame, "scrollFrame exists")
 end)
 
@@ -833,88 +831,44 @@ T:run("Route content: no sourceLabel (removed in layout restructure)", function(
     t:assertNil(frame.statusLabel, "statusLabel backward compat no longer exists")
 end)
 
-T:run("Route content: hint text in body when no target, not in subtitle", function(t)
+T:run("Route content: empty state shown in body when cleared, subtitle prompts Wayfinder", function(t)
     resetState()
     ensureUIFrame()
 
     QR.UI:ClearRoute()
 
-    -- Subtitle should show generic "Route", NOT the hint text
     local subtitle = QR.MainFrame.subtitle:GetText()
-    local hintText = QR.L["SET_WAYPOINT_HINT"]
-    t:assertFalse(subtitle == hintText,
-        "Subtitle does not contain hint text after ClearRoute")
-    t:assertEqual(QR.L["TAB_ROUTE"], subtitle,
-        "Subtitle shows TAB_ROUTE when no target")
-
-    -- timeLabel should contain the hint text
-    local timeText = QR.UI.frame.timeLabel:GetText()
-    t:assertNotNil(timeText, "timeLabel has text after ClearRoute")
-    -- Strip color codes for checking (hint text is wrapped in GRAY color)
-    t:assertTrue(timeText:find(hintText) ~= nil,
-        "timeLabel contains hint text after ClearRoute")
+    local prompt = QR.L["CLICK_CHOOSE_DESTINATION"] or QR.L["TAB_ROUTE"] or "Route"
+    t:assertEqual(prompt, subtitle, "Subtitle prompts clicking destination header when empty")
+    t:assertTrue(QR.UI.frame.emptyState:IsShown(), "emptyState shown after ClearRoute")
 end)
 
 -------------------------------------------------------------------------------
 -- Subtitle Guard Tests
 -------------------------------------------------------------------------------
 
-T:run("ClearRoute does NOT update subtitle when on teleports tab", function(t)
+T:run("Opening Teleport Atlas leaves MainFrame destination subtitle untouched", function(t)
     resetState()
     ensureUIFrame()
 
-    -- Switch to teleports tab first
+    QR.MainFrame:Show("route")
+    QR.MainFrame.subtitle:SetText("Stormwind Keep")
     QR.MainFrame:Show("teleports")
-    t:assertEqual(QR.L["TELEPORT_INVENTORY"], QR.MainFrame.subtitle:GetText(),
-        "Subtitle is TELEPORT_INVENTORY on teleports tab")
-
-    -- Call ClearRoute while on teleports tab — subtitle guard should prevent change
-    QR.UI:ClearRoute()
-
-    t:assertEqual(QR.L["TELEPORT_INVENTORY"], QR.MainFrame.subtitle:GetText(),
-        "Subtitle still TELEPORT_INVENTORY after ClearRoute on teleports tab")
+    t:assertTrue(QR.TeleportPanel.isShowing, "Standalone Teleport Atlas opened")
+    t:assertEqual("Stormwind Keep", QR.MainFrame.subtitle:GetText(),
+        "Opening standalone Atlas does not overwrite drawer destination subtitle")
+    QR.TeleportPanel:Hide()
 end)
 
-T:run("RefreshRoute does NOT update subtitle when on teleports tab", function(t)
+T:run("ClearRoute updates drawer subtitle back to destination prompt", function(t)
     resetState()
     ensureUIFrame()
 
-    -- Set up a waypoint so RefreshRoute has something to show
-    _G.C_Map.HasUserWaypoint = function() return true end
-    _G.C_Map.GetUserWaypoint = function()
-        return {
-            uiMapID = 84,
-            position = {
-                x = 0.5, y = 0.5,
-                GetXY = function() return 0.5, 0.5 end,
-            },
-        }
-    end
-    MockWoW.config.currentMapID = 84
-
-    -- Switch to teleports tab
-    QR.MainFrame:Show("teleports")
-    t:assertEqual(QR.L["TELEPORT_INVENTORY"], QR.MainFrame.subtitle:GetText(),
-        "Subtitle is TELEPORT_INVENTORY before RefreshRoute")
-
-    -- Override C_Timer.After to no-op
-    local origTimerAfter = C_Timer.After
-    C_Timer.After = function() end
-
-    -- Call RefreshRoute while on teleports tab
-    QR.UI.isCalculating = false
-    QR.UI:RefreshRoute()
-
-    -- Subtitle should still show TELEPORT_INVENTORY (guard at line 462)
-    t:assertEqual(QR.L["TELEPORT_INVENTORY"], QR.MainFrame.subtitle:GetText(),
-        "Subtitle still TELEPORT_INVENTORY after RefreshRoute on teleports tab")
-
-    C_Timer.After = origTimerAfter
-    -- The no-op timer dropped the continuation of a route that paused (a graph
-    -- build can pause between its steps). Withdraw it and run it to its end,
-    -- or it holds the calculator for every later file.
-    QR.PathCalculator:CancelAsync()
-    QR.PathCalculator:ContinueAsync()
+    QR.MainFrame:Show("route")
+    QR.MainFrame.subtitle:SetText("Stormwind Keep")
+    QR.UI:ClearRoute()
+    t:assertEqual(QR.L["CLICK_CHOOSE_DESTINATION"] or QR.L["TAB_ROUTE"], QR.MainFrame.subtitle:GetText(),
+        "Subtitle resets cleanly after ClearRoute")
 end)
 
 T:run("RefreshRoute subtitle shows destination when waypoint found", function(t)
@@ -978,7 +932,7 @@ T:run("RefreshRoute subtitle shows destination when waypoint found", function(t)
     QR.WaypointIntegration.CalculatePathToWaypointAsync = origCalcPath
 end)
 
-T:run("RefreshRoute subtitle shows TAB_ROUTE when no waypoint", function(t)
+T:run("RefreshRoute subtitle shows destination prompt when no waypoint", function(t)
     resetState()
     ensureUIFrame()
 
@@ -991,11 +945,11 @@ T:run("RefreshRoute subtitle shows TAB_ROUTE when no waypoint", function(t)
     QR.UI:RefreshRoute()
 
     local subtitle = QR.MainFrame.subtitle:GetText()
-    t:assertEqual(QR.L["TAB_ROUTE"], subtitle,
-        "Subtitle shows TAB_ROUTE when no waypoint")
+    t:assertEqual(QR.L["CLICK_CHOOSE_DESTINATION"] or QR.L["TAB_ROUTE"], subtitle,
+        "Subtitle prompts destination pick when no waypoint")
 end)
 
-T:run("RefreshRoute subtitle shows TAB_ROUTE on waypoint detection error", function(t)
+T:run("RefreshRoute subtitle resets to destination prompt on waypoint detection error", function(t)
     resetState()
     ensureUIFrame()
 
@@ -1010,13 +964,13 @@ T:run("RefreshRoute subtitle shows TAB_ROUTE on waypoint detection error", funct
     QR.UI:RefreshRoute()
 
     local subtitle = QR.MainFrame.subtitle:GetText()
-    t:assertEqual(QR.L["TAB_ROUTE"], subtitle,
-        "Subtitle shows TAB_ROUTE on waypoint error")
+    t:assertEqual(QR.L["CLICK_CHOOSE_DESTINATION"] or QR.L["TAB_ROUTE"], subtitle,
+        "Subtitle resets safely on waypoint error")
 
     QR.WaypointIntegration.GetActiveWaypoint = origGetActive
 end)
 
-T:run("RefreshRoute timeLabel contains hint text when no waypoint", function(t)
+T:run("RefreshRoute shows empty state when no waypoint", function(t)
     resetState()
     ensureUIFrame()
     QR.db.lastDestination = nil  -- No saved destination either
@@ -1029,10 +983,7 @@ T:run("RefreshRoute timeLabel contains hint text when no waypoint", function(t)
     QR.UI.isCalculating = false
     QR.UI:RefreshRoute()
 
-    local timeText = QR.UI.frame.timeLabel:GetText()
-    t:assertNotNil(timeText, "timeLabel has text")
-    t:assertTrue(timeText:find(QR.L["SET_WAYPOINT_HINT"]) ~= nil,
-        "timeLabel contains hint text when no waypoint")
+    t:assertTrue(QR.UI.frame.emptyState:IsShown(), "Empty state visible when no waypoint")
 end)
 
 T:run("RefreshRoute uses saved destination when no active waypoint", function(t)
@@ -1220,10 +1171,8 @@ T:run("RefreshRoute clears route when no waypoint AND no saved destination", fun
     QR.UI.isCalculating = false
     QR.UI:RefreshRoute()
 
-    -- Should show hint text
-    local timeText = QR.UI.frame.timeLabel:GetText()
-    t:assertTrue(timeText:find(QR.L["SET_WAYPOINT_HINT"]) ~= nil,
-        "Shows hint when no waypoint and no saved destination")
+    t:assertTrue(QR.UI.frame.emptyState:IsShown(),
+        "Shows empty state when no waypoint and no saved destination")
 end)
 
 -------------------------------------------------------------------------------
@@ -1439,14 +1388,14 @@ T:run("/qrscreenshot route opens route tab and takes screenshot", function(t)
         "Screenshot() was called")
 end)
 
-T:run("/qrscreenshot teleport opens teleport tab", function(t)
+T:run("/qrscreenshot teleport opens standalone Teleport Atlas", function(t)
     resetState()
     ensureUIFrame()
 
     SlashCmdList["QRSCREENSHOT"]("teleport")
 
-    t:assertTrue(QR.MainFrame.isShowing, "MainFrame is showing")
-    t:assertEqual(QR.MainFrame.activeTab, "teleports", "teleports tab active")
+    t:assertTrue(QR.TeleportPanel.isShowing, "Standalone Teleport Atlas is showing")
+    QR.TeleportPanel:Hide()
 end)
 
 T:run("/qrscreenshot blocked in combat", function(t)
@@ -1553,14 +1502,13 @@ T:run("UI: combat exit re-renders the route once, not twice", function(t)
     t:assertNotNil(handler, "the combat manager is reachable")
     if not handler then return end
 
-    -- Open before the fight, let combat hide it: this is the path where
-    -- MainFrame restores the window itself.
+    -- v4 does not forcibly close MainFrame during combat: secure overlays release
+    -- on combat enter and leaving combat re-renders once to reacquire them.
     MockWoW.config.inCombatLockdown = false
     QR.MainFrame:Show("route")
     MockWoW.config.inCombatLockdown = true
     handler(QR.combatFrame, "PLAYER_REGEN_DISABLED")
-    t:assertTrue(QR.MainFrame.wasShowingBeforeCombat,
-        "combat hid the window, so MainFrame will restore it")
+    t:assertTrue(QR.MainFrame.isShowing, "drawer stays visible during combat")
 
     local original = QR.UI.RefreshRoute
     local calls = 0

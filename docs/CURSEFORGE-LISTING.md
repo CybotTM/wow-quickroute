@@ -40,11 +40,19 @@ justify, step by step.
 - A map pin, your own or one from TomTom.
 - A tracked quest, an unwatched quest in your log, or a known giver.
 - A dungeon or raid entrance, including the Mythic+ teleports you have earned.
-- A city, a zone or a travel hub, by name.
+- A city, a zone or a travel hub, by name via **Wayfinder** (`/qr to`).
 - An auction house, a bank, a void storage or a crafting table.
 - A currency vendor, ranked by how long it takes you to reach one.
 - A trip with up to twenty stops, pasted as `/way` lines or imported from
   TomTom, ordered for you.
+
+### Built into the game UI
+
+- **Live Travel Strip** — compact default HUD showing your current step, next-step preview, and context banners (Multi-Stop, Zidormi, detours).
+- **Route Details Drawer** — parchment drawer with Hero Card, Wayfinder header bar, and full step timeline.
+- **Teleport Atlas** — standalone War Table window with `Tiles`, `Table`, and `Journal` views, live search, Favorites, Hero's Path filter, and Pin toggle.
+- **World Map Flyout & Native Context Menus** — Top-5 nearby teleports on the World Map plus right-click actions on quests, party/raid members, and Group Finder entries.
+- **Keybindings** — configurable under Options → Keybindings → QuickRoute (including a single keybind for your next route step).
 
 ### What it does about your character
 
@@ -56,10 +64,11 @@ known, the route says so instead of guessing.
 
 ### When something does not work
 
-A step you cannot use gets a "Cannot use" button. QuickRoute keeps the
+A step you cannot use gets an **x** button (tooltip: "Cannot use"). QuickRoute keeps the
 destination, drops that connection for this route and looks for another way.
-Right-clicking Refresh takes your refusals back. Nothing about your character is
-recorded.
+Right-clicking Refresh takes your refusals back. Refusing a step records nothing
+about your character (optional local diagnostics and travel observations are off
+by default).
 
 A route that cannot be produced tells you which kind of problem it was: your
 position is not available yet, the route needs something you do not have, or

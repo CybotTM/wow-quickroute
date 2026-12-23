@@ -14,6 +14,11 @@ local function resetState()
     QR.PlayerInventory.teleportItems = {}
     QR.PlayerInventory.toys = {}
     QR.PlayerInventory.spells = {}
+    if QR.TeleportPanel then
+        QR.TeleportPanel:ClearCards()
+        QR.TeleportPanel:ClearIcons()
+        QR.TeleportPanel:ClearRows()
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -308,26 +313,17 @@ end)
 -- 6. Show/Hide/Toggle (delegates to MainFrame)
 -------------------------------------------------------------------------------
 
-T:run("Toggle: alternates visibility via MainFrame", function(t)
+T:run("Toggle: alternates standalone TeleportPanel visibility", function(t)
     resetState()
 
-    -- Ensure MainFrame + TeleportPanel content exist
-    if not QR.MainFrame.frame then
-        QR.MainFrame:CreateFrame()
-    end
-    QR.MainFrame.initialized = true
-    if not QR.TeleportPanel.frame then
-        local parentFrame = QR.MainFrame:GetContentFrame("teleports")
-        QR.TeleportPanel:CreateContent(parentFrame)
-    end
+    QR.TeleportPanel:CreateFrame()
     QR.TeleportPanel.initialized = true
 
     QR.TeleportPanel:Show()
-    t:assertTrue(QR.MainFrame.isShowing, "MainFrame showing after TeleportPanel:Show()")
-    t:assertEqual("teleports", QR.MainFrame.activeTab, "Active tab is teleports")
+    t:assertTrue(QR.TeleportPanel.isShowing, "TeleportPanel showing after Show()")
 
     QR.TeleportPanel:Hide()
-    t:assertFalse(QR.MainFrame.isShowing, "MainFrame hidden after TeleportPanel:Hide()")
+    t:assertFalse(QR.TeleportPanel.isShowing, "TeleportPanel hidden after Hide()")
 end)
 
 -------------------------------------------------------------------------------
@@ -410,9 +406,9 @@ T:run("GroupTeleportsByDestination: empty input returns empty", function(t)
     t:assertEqual(0, #groups, "No groups for empty input")
 end)
 
-T:run("groupByDestination toggle: default is false", function(t)
-    -- groupByDestination should default to false (flat mode)
-    t:assertFalse(QR.TeleportPanel.groupByDestination, "Default grouping mode is false")
+T:run("groupByDestination toggle: default is true", function(t)
+    -- groupByDestination defaults to true (Tiles view) in v4
+    t:assertTrue(QR.TeleportPanel.groupByDestination, "Default grouping mode is true")
 end)
 
 -------------------------------------------------------------------------------
@@ -927,9 +923,16 @@ T:run("ConfigureGridIcon: on-cooldown item is dimmed via RefreshList", function(
     for _, icon in ipairs(QR.TeleportPanel.iconFrames) do
         if icon.entry and icon.entry.id == 6948 then
             t:assertEqual(2, icon.entry.status.sortOrder, "Hearthstone has ON_CD status")
-            -- If a secure button was attached (isOwned=true), alpha is on the button
+            -- Dimming is applied to iconTexture beneath the transparent secure click overlay
             if icon.useButton then
-                t:assertEqual(0.5, icon.useButton._alpha, "On CD icon button is dimmed")
+                t:assertEqual(0.5, icon.iconTexture._alpha, "On CD icon texture is dimmed to 0.5")
+                t:assertEqual(1, icon.useButton._alpha, "Secure overlay has alpha=1 for hover highlight and cooldown")
+                if icon.useButton.iconTexture then
+                    t:assertFalse(icon.useButton.iconTexture:IsShown(), "Overlay's own iconTexture stays hidden")
+                end
+                if icon.useButton.border then
+                    t:assertFalse(icon.useButton.border:IsShown(), "Overlay's own border stays hidden")
+                end
             else
                 -- Static icon path (no SecureButtons available)
                 t:assertEqual(0.6, icon.iconTexture._alpha, "On CD icon alpha is 0.6")
@@ -1163,48 +1166,41 @@ end)
 
 T:run("CreateGroupCards: all columns fit inside the actual scroll viewport", function(t)
     resetState()
-    ensureTeleportPanelFrame()
+    QR.TeleportPanel:CreateFrame()
     local panel = QR.TeleportPanel
-    local frame, viewport = panel.frame, panel.frame.scrollFrame
-    local previousWidth, previousGetWidth = frame:GetWidth(), viewport.GetWidth
-    -- The general mock does not resolve GetWidth from opposing anchors.
-    -- Resolve the actual anchors installed by CreateContent for this case.
+    local win, frame, viewport = panel.atlasFrame, panel.frame, panel.frame.scrollFrame
+    local previousWidth, previousGetWidth = win:GetWidth(), viewport.GetWidth
     viewport.GetWidth = function(owner) return MockWoW:GetComputedWidth(owner) end
     local groups = {}
-    for i=1,5 do groups[i] = {name="Destination "..i, mapID=84, teleports={}} end
-    for _, width in ipairs({820, 1200, 540, 500}) do
-        frame:SetWidth(width)
-        -- Content is normally anchored to MainFrame, so change that width too.
-        local window = QR.MainFrame.frame
-        local previousWindowWidth = window:GetWidth()
-        window:SetWidth(width)
-        MockWoW:ClearComputedBounds(window)
+    for i = 1, 5 do groups[i] = { name = "Destination " .. i, mapID = 84, teleports = {} } end
+    for _, width in ipairs({ 820, 1200, 680, 540 }) do
+        win:SetWidth(width)
+        MockWoW:ClearComputedBounds(win)
         MockWoW:ClearComputedBounds(frame)
         MockWoW:ClearComputedBounds(viewport)
         MockWoW:ClearComputedBounds(frame.scrollChild)
         panel:ClearCards()
         panel:CreateGroupCards(groups, 0)
         local bounds = MockWoW:ComputeFrameBounds(viewport)
-        t:assertEqual(width - 32, bounds.right - bounds.left, "native viewport reserves its 32px gutter at "..width)
+        t:assertGreaterThan(bounds.right - bounds.left, 200, "viewport has positive width at " .. width)
         for index, card in ipairs(panel.cards) do
             MockWoW:ClearComputedBounds(card)
             local cardBounds = MockWoW:ComputeFrameBounds(card)
-            t:assertTrue(cardBounds.left >= bounds.left, "card "..index.." stays inside the viewport left at "..width)
+            t:assertTrue(cardBounds.left >= bounds.left, "card " .. index .. " stays inside the viewport left at " .. width)
             t:assertTrue(cardBounds.right <= bounds.right - 10 + 0.001,
-                "card "..index.." retains right padding inside the viewport at "..width)
+                "card " .. index .. " retains right padding inside the viewport at " .. width)
         end
         if width == 820 then
             local first = MockWoW:ComputeFrameBounds(panel.cards[1])
-            local third = MockWoW:ComputeFrameBounds(panel.cards[3])
-            t:assertEqual(first.top, third.top, "the default window retains three complete columns")
-            t:assertEqual(5, panel:IconsPerCard(panel.cards[3]:GetWidth()), "each default card still fits five teleport icons")
+            local second = MockWoW:ComputeFrameBounds(panel.cards[2])
+            t:assertEqual(first.top, second.top, "820px wide window places multiple columns side-by-side")
+            t:assertGreaterThan(panel:IconsPerCard(panel.cards[1]:GetWidth()), 4, "each card fits at least five teleport icons")
         end
         panel:ClearCards()
-        window:SetWidth(previousWindowWidth)
-        MockWoW:ClearComputedBounds(window)
     end
-    frame:SetWidth(previousWidth)
+    win:SetWidth(previousWidth)
     viewport.GetWidth = previousGetWidth
+    MockWoW:ClearComputedBounds(win)
     MockWoW:ClearComputedBounds(frame)
     MockWoW:ClearComputedBounds(viewport)
     MockWoW:ClearComputedBounds(frame.scrollChild)

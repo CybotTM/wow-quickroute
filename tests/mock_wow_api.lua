@@ -99,6 +99,16 @@ MockWoW.config = {
 
     -- Hearthstone bind location
     bindLocation = "Stormwind City",
+
+    -- New Retail / v4 UI mocks
+    cvarUseKeyDown = true,
+    superTrackedPin = nil,  -- { pinType, pinID, mapID, x, y, name }
+    isShiftKeyDown = false,
+    isAltKeyDown = false,
+    minimapShape = "ROUND",
+    areaPois = {},          -- { [mapID] = { [poiID] = { name, position = { x, y } } } }
+    registeredMenus = {},   -- { [tag] = { callback, ... } }
+    uiErrors = {},
 }
 
 -- Map name database (mapID -> info table)
@@ -450,6 +460,14 @@ function MockWoW:Reset()
     self.config.instanceMapID = nil
     self.config.instanceName = nil
     self.config.instanceType = "none"
+    self.config.cvarUseKeyDown = false
+    self.config.superTrackedPin = nil
+    self.config.isShiftKeyDown = false
+    self.config.isAltKeyDown = false
+    self.config.minimapShape = "ROUND"
+    self.config.areaPois = {}
+    self.config.registeredMenus = {}
+    self.config.uiErrors = {}
     self.eventFrames = {}
 end
 
@@ -513,6 +531,7 @@ local function CreateMockFontString(parent)
     function fs:GetText() return self._text end
     function fs:SetPoint(point, ...) self._points[#self._points + 1] = { point, ... } end
     function fs:ClearAllPoints() self._points = {} end
+    function fs:SetAllPoints() end
     function fs:SetJustifyH() end
     function fs:SetJustifyV() end
     function fs:SetWordWrap(wrap) self._wordWrap = wrap end
@@ -654,6 +673,14 @@ local function CreateMockFrame(frameType, name, parent, template)
     function frame:RegisterForClicks(...) end
     function frame:SetChecked(val) self._checked = val end
     function frame:GetChecked() return self._checked end
+    function frame:SetHitRectInsets(...) self._hitRectInsets = { ... } end
+    function frame:SetClipsChildren(val) self._clipsChildren = val end
+    function frame:SetCooldown(start, duration) self._cooldown = { start = start, duration = duration } end
+    function frame:SetCooldownFromDurationObject(obj) self._cooldownDurationObj = obj end
+    function frame:Clear() self._cooldown = nil; self._cooldownDurationObj = nil end
+    function frame:SetDrawEdge() end
+    function frame:SetDrawBling() end
+    function frame:SetHideCountdownNumbers() end
 
     -- Attribute system (for SecureActionButtonTemplate)
     function frame:SetAttribute(key, value) self._attributes[key] = value end
@@ -1064,6 +1091,43 @@ function MockWoW:Install()
 
     _G.IsControlKeyDown = function()
         return cfg.isControlKeyDown or false
+    end
+
+    _G.IsShiftKeyDown = function()
+        return cfg.isShiftKeyDown or false
+    end
+
+    _G.IsAltKeyDown = function()
+        return cfg.isAltKeyDown or false
+    end
+
+    _G.GetCVarBool = function(name)
+        if name == "ActionButtonUseKeyDown" then
+            return cfg.cvarUseKeyDown ~= false
+        end
+        return false
+    end
+
+    _G.C_CVar = {
+        GetCVarBool = function(name)
+            return _G.GetCVarBool(name)
+        end,
+    }
+
+    _G.GetMinimapShape = function()
+        return cfg.minimapShape or "ROUND"
+    end
+
+    _G.ERR_NOT_IN_COMBAT = "Cannot do that while in combat"
+    _G.UIErrorsFrame = {
+        AddMessage = function(_, msg, r, g, b)
+            cfg.uiErrors = cfg.uiErrors or {}
+            cfg.uiErrors[#cfg.uiErrors + 1] = { msg = msg, r = r, g = g, b = b }
+        end,
+    }
+
+    _G.HideUIPanel = function(f)
+        if f and f.Hide then f:Hide() end
     end
 
     _G.IsInInstance = function()
@@ -1628,8 +1692,30 @@ function MockWoW:Install()
     end
 
     _G.C_SuperTrack.GetSuperTrackedMapPin = function()
+        local p = cfg.superTrackedPin
+        if p then
+            return p.pinType or 0, p.pinID or 0
+        end
         return nil
     end
+
+    _G.C_SuperTrack.GetNextWaypointForMap = function(uiMapID)
+        local p = cfg.superTrackedPin
+        if p and p.mapID == uiMapID and p.x and p.y then
+            return p.x, p.y, p.name or "Pin"
+        end
+        return nil
+    end
+
+    _G.C_AreaPoiInfo = {
+        GetAreaPOIInfo = function(uiMapID, areaPoiID)
+            local mapPois = cfg.areaPois and cfg.areaPois[uiMapID]
+            return mapPois and mapPois[areaPoiID] or nil
+        end,
+        GetEventsForMap = function()
+            return {}
+        end,
+    }
 
     ---------------------------------------------------------------------------
     -- C_QuestLog Namespace
@@ -1891,6 +1977,12 @@ function MockWoW:Install()
             category._layout = layout
             return category, layout
         end,
+        RegisterVerticalLayoutSubcategory = function(parentCategory, name)
+            local category = { GetID = function() return name end, _name = name, _parent = parentCategory }
+            local layout = _G.SettingsPanel:GetLayout(category)
+            category._layout = layout
+            return category, layout
+        end,
         RegisterProxySetting = function(category, variable, varType, name, defaultValue, getValue, setValue)
             return {
                 GetVariable = function() return variable end,
@@ -2083,10 +2175,12 @@ function MockWoW:Install()
     }
 
     ---------------------------------------------------------------------------
-    -- QuestMapFrame stub (sidebar in the world map)
+    -- QuestMapFrame stub (sidebar and details in the world map)
     ---------------------------------------------------------------------------
 
     _G.QuestMapFrame = CreateMockFrame("Frame", nil, nil, nil)
+    _G.QuestMapFrame.DetailsFrame = CreateMockFrame("Frame", nil, _G.QuestMapFrame, nil)
+    _G.QuestMapFrame.DetailsFrame.BackFrame = CreateMockFrame("Frame", nil, _G.QuestMapFrame.DetailsFrame, nil)
 
     ---------------------------------------------------------------------------
     -- EncounterJournal stub (Blizzard Encounter Journal UI frame)
@@ -2094,10 +2188,70 @@ function MockWoW:Install()
 
     _G.EncounterJournal = CreateMockFrame("Frame", "EncounterJournal", nil, nil)
     _G.EncounterJournal.instanceID = nil
+    _G.EncounterJournal.encounter = CreateMockFrame("Frame", nil, _G.EncounterJournal, nil)
+    _G.EncounterJournal.encounter.instance = CreateMockFrame("Frame", nil, _G.EncounterJournal.encounter, nil)
+    _G.EncounterJournal.searchBox = CreateMockFrame("EditBox", nil, _G.EncounterJournal, nil)
 
     _G.EncounterJournal_DisplayInstance = function(instanceID)
         _G.EncounterJournal.instanceID = instanceID
+        _G.EncounterJournal.encounterID = nil
     end
+
+    _G.EncounterJournal_DisplayEncounter = function(encounterID)
+        _G.EncounterJournal.encounterID = encounterID
+    end
+
+    _G.EJ_ContentTab_Select = function() end
+
+    ---------------------------------------------------------------------------
+    -- Retail Menu, EventRegistry, EditMode & ScrollUtil stubs
+    ---------------------------------------------------------------------------
+
+    _G.EventRegistry = {
+        _callbacks = {},
+        RegisterCallback = function(self, event, func, owner)
+            self._callbacks[event] = self._callbacks[event] or {}
+            self._callbacks[event][#self._callbacks[event] + 1] = { func = func, owner = owner }
+        end,
+        UnregisterCallback = function(self, event, owner)
+            local list = self._callbacks[event]
+            if not list then return end
+            for i = #list, 1, -1 do
+                if list[i].owner == owner then table.remove(list, i) end
+            end
+        end,
+        TriggerEvent = function(self, event, ...)
+            for _, entry in ipairs(self._callbacks[event] or {}) do
+                entry.func(entry.owner, ...)
+            end
+        end,
+    }
+
+    _G.EditModeManagerFrame = CreateMockFrame("Frame", "EditModeManagerFrame", nil, nil)
+
+    _G.Menu = {
+        ModifyMenu = function(tag, callback)
+            cfg.registeredMenus[tag] = cfg.registeredMenus[tag] or {}
+            cfg.registeredMenus[tag][#cfg.registeredMenus[tag] + 1] = callback
+        end,
+    }
+
+    _G.MenuUtil = {
+        CreateContextMenu = function(owner, generator)
+            if generator then
+                local items = {}
+                local root = {
+                    CreateTitle = function(_, t) items[#items + 1] = { type = "title", text = t } end,
+                    CreateButton = function(_, t, fn) items[#items + 1] = { type = "button", text = t, fn = fn } end,
+                    CreateDivider = function() items[#items + 1] = { type = "divider" } end,
+                }
+                generator(owner, root)
+                return items
+            end
+        end,
+    }
+
+    _G.ScrollUtil = nil
 
     ---------------------------------------------------------------------------
     -- SlashCmdList

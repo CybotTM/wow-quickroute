@@ -442,17 +442,14 @@ end)
 -- 5. Route Tab Integration
 -------------------------------------------------------------------------------
 
-T:run("DestSearch: search box exists on Route tab frame", function(t)
+T:run("DestSearch: search box exists inside standalone Wayfinder", function(t)
     resetState()
     QR.DestinationSearch.frame = nil
     QR.DestinationSearch.searchBox = nil
 
-    local parentFrame = CreateFrame("Frame", nil, UIParent)
-    parentFrame:SetSize(500, 400)
-    QR.UI.frame = nil
-    QR.UI:CreateContent(parentFrame)
-
-    t:assertNotNil(parentFrame.searchBox, "searchBox exists on frame")
+    QR.DestinationSearch:Show()
+    t:assertNotNil(QR.DestinationSearch.searchBox, "searchBox exists on Wayfinder frame")
+    QR.DestinationSearch:HideDropdown()
 end)
 
 T:run("DestSearch: no sourceDropdown on Route tab", function(t)
@@ -492,7 +489,7 @@ end)
 -- 6. Dropdown Close Behavior
 -------------------------------------------------------------------------------
 
-T:run("DestSearch: OnEditFocusLost closes dropdown", function(t)
+T:run("DestSearch: Wayfinder creates standalone searchBox and Escape closes it", function(t)
     resetState()
     QR.DestinationSearch.frame = nil
     QR.DestinationSearch.isShowing = false
@@ -503,28 +500,18 @@ T:run("DestSearch: OnEditFocusLost closes dropdown", function(t)
 
     if QR.DungeonData then QR.DungeonData:Initialize() end
 
-    local parentFrame = CreateFrame("Frame", nil, UIParent)
-    parentFrame:SetSize(500, 400)
-    QR.UI.frame = nil
-    QR.UI:CreateContent(parentFrame)
+    QR.DestinationSearch:Show()
+    local searchBox = QR.DestinationSearch.searchBox
+    t:assertNotNil(searchBox, "searchBox exists inside standalone Wayfinder")
+    t:assertTrue(QR.DestinationSearch.isShowing, "Wayfinder opens on Show()")
 
-    local searchBox = parentFrame.searchBox
-    t:assertNotNil(searchBox, "searchBox exists")
-
-    -- Simulate focus gained -> dropdown opens
-    if searchBox._scripts["OnEditFocusGained"] then
-        searchBox._scripts["OnEditFocusGained"](searchBox)
+    if searchBox._scripts["OnEscapePressed"] then
+        searchBox._scripts["OnEscapePressed"](searchBox)
     end
-    t:assertTrue(QR.DestinationSearch.isShowing, "Dropdown opens on focus")
-
-    -- Simulate focus lost -> dropdown closes (C_Timer.After fires immediately in tests)
-    if searchBox._scripts["OnEditFocusLost"] then
-        searchBox._scripts["OnEditFocusLost"](searchBox)
-    end
-    t:assertFalse(QR.DestinationSearch.isShowing, "Dropdown closes on focus lost")
+    t:assertFalse(QR.DestinationSearch.isShowing, "Wayfinder closes on Escape")
 end)
 
-T:run("DestSearch: OnMouseDown toggles dropdown closed", function(t)
+T:run("DestSearch: ToggleStandalone alternates Wayfinder visibility", function(t)
     resetState()
     QR.DestinationSearch.frame = nil
     QR.DestinationSearch.isShowing = false
@@ -535,28 +522,14 @@ T:run("DestSearch: OnMouseDown toggles dropdown closed", function(t)
 
     if QR.DungeonData then QR.DungeonData:Initialize() end
 
-    local parentFrame = CreateFrame("Frame", nil, UIParent)
-    parentFrame:SetSize(500, 400)
-    QR.UI.frame = nil
-    QR.UI:CreateContent(parentFrame)
+    QR.DestinationSearch:ToggleStandalone()
+    t:assertTrue(QR.DestinationSearch.isShowing, "Wayfinder opens on first ToggleStandalone")
 
-    local searchBox = parentFrame.searchBox
-    t:assertNotNil(searchBox, "searchBox exists")
-
-    -- Open dropdown first
-    if searchBox._scripts["OnEditFocusGained"] then
-        searchBox._scripts["OnEditFocusGained"](searchBox)
-    end
-    t:assertTrue(QR.DestinationSearch.isShowing, "Dropdown open")
-
-    -- Click searchBox again -> should toggle closed
-    if searchBox._scripts["OnMouseDown"] then
-        searchBox._scripts["OnMouseDown"](searchBox)
-    end
-    t:assertFalse(QR.DestinationSearch.isShowing, "Dropdown closed after toggle click")
+    QR.DestinationSearch:ToggleStandalone()
+    t:assertFalse(QR.DestinationSearch.isShowing, "Wayfinder closes on second ToggleStandalone")
 end)
 
-T:run("DestSearch: OnMouseDown reopens dropdown when closed", function(t)
+T:run("DestSearch: Show() reopens Wayfinder when closed", function(t)
     resetState()
     QR.DestinationSearch.frame = nil
     QR.DestinationSearch.isShowing = false
@@ -567,61 +540,35 @@ T:run("DestSearch: OnMouseDown reopens dropdown when closed", function(t)
 
     if QR.DungeonData then QR.DungeonData:Initialize() end
 
-    local parentFrame = CreateFrame("Frame", nil, UIParent)
-    parentFrame:SetSize(500, 400)
-    QR.UI.frame = nil
-    QR.UI:CreateContent(parentFrame)
-
-    local searchBox = parentFrame.searchBox
-    t:assertNotNil(searchBox, "searchBox exists")
-
-    -- Simulate: dropdown was previously closed
-    QR.DestinationSearch.isShowing = false
-
-    -- Click searchBox -> OnMouseDown should open dropdown
-    if searchBox._scripts["OnMouseDown"] then
-        searchBox._scripts["OnMouseDown"](searchBox)
-    end
-    t:assertTrue(QR.DestinationSearch.isShowing, "Dropdown opens on OnMouseDown when closed")
-    -- _suppressFocusOpen should be set to prevent OnEditFocusGained from double-opening
-    t:assertTrue(searchBox._suppressFocusOpen == true, "suppressFocusOpen set to prevent double-open")
-end)
-
-T:run("DestSearch: OnEditFocusGained does not reopen if already showing", function(t)
-    resetState()
-    QR.DestinationSearch.frame = nil
-    QR.DestinationSearch.isShowing = false
-    QR.DestinationSearch.rows = {}
-    QR.DestinationSearch.rowPool = {}
-    QR.DestinationSearch.freeRows = {}
-    QR.DestinationSearch.searchBox = nil
-
-    if QR.DungeonData then QR.DungeonData:Initialize() end
-
-    local parentFrame = CreateFrame("Frame", nil, UIParent)
-    parentFrame:SetSize(500, 400)
-    QR.UI.frame = nil
-    QR.UI:CreateContent(parentFrame)
-
-    local searchBox = parentFrame.searchBox
-
-    -- Open dropdown
-    if searchBox._scripts["OnEditFocusGained"] then
-        searchBox._scripts["OnEditFocusGained"](searchBox)
-    end
-    t:assertTrue(QR.DestinationSearch.isShowing, "Dropdown open")
-
-    -- Manually hide it (simulating toggle click)
+    QR.DestinationSearch:Show()
+    t:assertTrue(QR.DestinationSearch.isShowing, "Wayfinder opened")
     QR.DestinationSearch:HideDropdown()
-    t:assertFalse(QR.DestinationSearch.isShowing, "Dropdown hidden")
+    t:assertFalse(QR.DestinationSearch.isShowing, "Wayfinder hidden")
+    QR.DestinationSearch:Show()
+    t:assertTrue(QR.DestinationSearch.isShowing, "Wayfinder reopens on Show()")
+    QR.DestinationSearch:HideDropdown()
+end)
 
-    -- Focus gained again should NOT reopen if isShowing is already false but focus stays
-    -- (This tests the guard: only show if not already showing)
+T:run("DestSearch: OnTextChanged updates filtered rows", function(t)
+    resetState()
+    QR.DestinationSearch.frame = nil
     QR.DestinationSearch.isShowing = false
-    if searchBox._scripts["OnEditFocusGained"] then
-        searchBox._scripts["OnEditFocusGained"](searchBox)
+    QR.DestinationSearch.rows = {}
+    QR.DestinationSearch.rowPool = {}
+    QR.DestinationSearch.freeRows = {}
+    QR.DestinationSearch.searchBox = nil
+
+    if QR.DungeonData then QR.DungeonData:Initialize() end
+
+    QR.DestinationSearch:Show()
+    local searchBox = QR.DestinationSearch.searchBox
+    t:assertNotNil(searchBox, "searchBox exists")
+    searchBox:SetText("Stormwind")
+    if searchBox._scripts["OnTextChanged"] then
+        searchBox._scripts["OnTextChanged"](searchBox)
     end
-    t:assertTrue(QR.DestinationSearch.isShowing, "Reopens on new focus")
+    t:assertTrue(QR.DestinationSearch.isShowing, "Wayfinder stays open while typing query")
+    QR.DestinationSearch:HideDropdown()
 end)
 
 -------------------------------------------------------------------------------

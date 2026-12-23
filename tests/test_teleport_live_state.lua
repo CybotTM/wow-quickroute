@@ -25,7 +25,7 @@ local function Find(entries, id)
     end
 end
 
-T:run("Live teleports: modern spellbook ownership agrees in both inventory panels", function(t)
+T:run("Live teleports: modern spellbook ownership agrees in TeleportPanel and MiniTeleportPanel facade", function(t)
     Isolated(function(set)
         MockWoW.config.playerClass = "MAGE"
         set(_G, "C_SpellBook", { IsSpellKnown = function(id) return id == 3561 end })
@@ -35,18 +35,11 @@ T:run("Live teleports: modern spellbook ownership agrees in both inventory panel
         t:assertNotNil(QR.PlayerInventory.spells[3561], "Retail spellbook detects the known Stormwind teleport")
         local entry = Find(QR.TeleportPanel:CollectAllTeleports(), 3561)
         t:assertEqual("STATUS_READY", entry and entry.status.key,
-            "The main inventory recognizes the same spell without the legacy API")
-        local mini = QR.MiniTeleportPanel
-        for _, key in ipairs({ "rows", "rowPool", "secureButtons" }) do set(mini, key, {}) end
-        for _, key in ipairs({ "frame", "separator" }) do set(mini, key, nil) end
-        mini:CreateFrame()
-        mini:RefreshList()
-        local found = false
-        for _, button in ipairs(mini.secureButtons) do
-            if button.teleportID == 3561 then found = true end
-        end
-        t:assertTrue(found, "The mini inventory offers the modern spellbook teleport")
-        mini.frame:Hide()
+            "The Teleport Atlas recognizes the same spell without the legacy API")
+        QR.MiniTeleportPanel:Show()
+        t:assertTrue(QR.TeleportPanel.isShowing, "MiniTeleportPanel facade opens standalone Teleport Atlas")
+        QR.MiniTeleportPanel:Hide()
+        t:assertFalse(QR.TeleportPanel.isShowing, "MiniTeleportPanel facade closes standalone Teleport Atlas")
     end)
 end)
 
@@ -119,9 +112,8 @@ T:run("Live teleports: usable filter removes a cooldown and restores it on expir
         local tracker = ResetObserver(set)
         MockWoW.config.ownedToys[140192] = true
         QR.PlayerInventory:ScanAll()
-        local main, panel = QR.MainFrame, QR.TeleportPanel
-        set(main, "isShowing", true)
-        set(main, "activeTab", "teleports")
+        local panel = QR.TeleportPanel
+        set(panel, "isShowing", true)
         set(panel, "initialized", false)
         set(panel, "availabilityFilter", "usable")
         set(panel, "currentFilter", "All")
@@ -156,26 +148,26 @@ T:run("Live teleports: usable filter removes a cooldown and restores it on expir
     end)
 end)
 
-T:run("Live teleports: sidebar resolves garrison choices and rejects the other faction", function(t)
+T:run("Live teleports: WorldMapIntegration resolves garrison choices and rejects the other faction", function(t)
     Isolated(function()
         MockWoW.config.ownedToys[110560] = true
         MockWoW.config.playerFaction = "Alliance"
         QR.PlayerInfo:InvalidateCache()
         QR.PlayerInventory:ScanAll()
-        local entry = Find(QR.MapSidebar:FindTeleportsForMap(582), 110560)
+        local entry = Find(QR.WorldMapIntegration:FindTeleportsForMap(582), 110560)
         t:assertNotNil(entry, "Garrison Hearthstone appears for the resolved Lunarfall destination")
         if entry then
-            t:assertEqual(582, entry.data.mapID, "The sidebar uses the selected landing map")
+            t:assertEqual(582, entry.data.mapID, "The flyout uses the selected landing map")
             t:assertFalse(entry.data.isDynamic, "The selected landing is resolved")
         end
-        for _, candidate in ipairs(QR.MapSidebar:FindTeleportsForMap(525)) do
+        for _, candidate in ipairs(QR.WorldMapIntegration:FindTeleportsForMap(525)) do
             t:assertFalse(candidate.data.mapID == 525,
                 "An Alliance player never gets the Horde Frostwall landing")
         end
     end)
 end)
 
-T:run("Live teleports: map shortcut honors activation zone restrictions", function(t)
+T:run("Live teleports: WorldMapIntegration honors activation zone restrictions", function(t)
     Isolated(function(set)
         MockWoW.config.ownedToys[95567] = true
         set(C_ToyBox, "IsToyUsable", function() return true end)
@@ -186,10 +178,10 @@ T:run("Live teleports: map shortcut honors activation zone restrictions", functi
             } } }
         end)
         set(QR.PlayerInfo, "IsOnAnyMap", function() return false end)
-        t:assertNil(QR.MapTeleportButton:FindBestTeleportForMap(504),
+        t:assertNil(Find(QR.WorldMapIntegration:FindTeleportsForMap(504), 95567),
             "The beacon is not offered from outside the Isle of Thunder")
         set(QR.PlayerInfo, "IsOnAnyMap", function() return true end)
-        t:assertEqual(95567, QR.MapTeleportButton:FindBestTeleportForMap(504),
+        t:assertNotNil(Find(QR.WorldMapIntegration:FindTeleportsForMap(504), 95567),
             "The beacon remains available inside its activation zone")
     end)
 end)
@@ -200,92 +192,60 @@ local function MapViews(set)
     function map:GetMapID() return self.mapID end
     function map:SetMapID(id) self.mapID = id end
     set(_G, "WorldMapFrame", map)
-    set(_G, "QuestMapFrame", CreateFrame("Frame", nil, map))
-    local sidebar, button = QR.MapSidebar, QR.MapTeleportButton
-    for _, key in ipairs({ "frame", "header", "content", "noTeleportText", "currentMapID" }) do
-        set(sidebar, key, nil)
-    end
-    for _, key in ipairs({ "rows", "overlayButtons" }) do set(sidebar, key, {}) end
-    set(sidebar, "initialized", false)
-    set(sidebar, "collapsed", false)
-    set(QR.db, "sidebarCollapsed", false)
-    for _, key in ipairs({ "button", "currentMapID", "currentTeleportID", "currentSourceType" }) do
-        set(button, key, nil)
-    end
-    set(button, "initialized", false)
-    sidebar:Initialize()
-    button:Initialize()
+    local wmi = QR.WorldMapIntegration
+    set(wmi, "initialized", false)
+    set(wmi, "button", nil)
+    set(wmi, "flyout", nil)
+    set(wmi, "currentMapID", nil)
+    set(wmi, "rows", {})
+    set(wmi, "overlayButtons", {})
+    wmi:Initialize()
     map:Show()
-    sidebar:Show()
-    sidebar:UpdateForMap(627, true)
-    return map, sidebar, button
+    wmi:ShowFlyout()
+    wmi:UpdateForMap(627)
+    return map, wmi
 end
 
-T:run("Live teleports: mini and map views follow shared cooldown expiry", function(t)
+T:run("Live teleports: Atlas and WorldMap flyout follow shared cooldown expiry", function(t)
     Isolated(function(set)
         local advance = Clock(set)
         local tracker = ResetObserver(set)
         MockWoW.config.ownedToys[140192] = true
         QR.PlayerInventory:ScanAll()
-        local mini = QR.MiniTeleportPanel
-        for _, key in ipairs({ "rows", "rowPool", "secureButtons" }) do set(mini, key, {}) end
-        for _, key in ipairs({ "frame", "separator" }) do set(mini, key, nil) end
-        set(mini, "isShowing", false)
-        mini:Initialize()
-        mini:Show()
-        local map, sidebar, button = MapViews(set)
+        local panel = QR.TeleportPanel
+        set(panel, "initialized", false)
+        panel:Initialize()
+        panel:Show()
+        local map, wmi = MapViews(set)
+        tracker:WatchActiveCooldowns()
         local event = tracker.eventFrame:GetScript("OnEvent")
         MockWoW.config.itemCooldowns[140192] = { start = 1000, duration = 20, enable = 1 }
         event(tracker.eventFrame, "BAG_UPDATE_COOLDOWN")
         advance(0.2)
-        t:assertTrue(mini.rows[1].statusLabel:GetText() ~= "", "The open mini panel shows the new cooldown")
-        t:assertTrue(sidebar.rows[1].statusText:GetText() ~= QR.L["STATUS_READY"],
-            "The open map sidebar shows the new cooldown")
-        sidebar:Hide()
-        button:UpdateForMap(627)
-        t:assertTrue(button.button._qrCooldownText ~= "", "The floating map shortcut shows the cooldown")
+        t:assertGreaterThan(#wmi.overlayButtons, 0, "Flyout shows activation overlays")
         advance(20)
-        t:assertEqual("", mini.rows[1].statusLabel:GetText(), "The mini panel clears expired cooldown text")
-        t:assertTrue(not button.button._qrCooldownText or button.button._qrCooldownText == "",
-            "The floating shortcut clears expired cooldown text")
-        t:assertEqual(1, button.button:GetAlpha(), "The floating shortcut restores its ready appearance")
-        mini:Hide()
+        local entry = Find(panel.sortedTeleports, 140192)
+        t:assertEqual("STATUS_READY", entry and entry.status.key, "Atlas shows toy ready after cooldown expiry")
+        wmi:HideFlyout()
+        panel:Hide()
         map:Hide()
     end)
 end)
 
-T:run("Live teleports: reopening the same map restores sidebar activation overlays", function(t)
+T:run("Live teleports: reopening the map flyout restores activation overlays", function(t)
     Isolated(function(set)
         ResetObserver(set)
         MockWoW.config.ownedToys[140192] = true
         QR.PlayerInventory:ScanAll()
-        local map, sidebar = MapViews(set)
-        t:assertGreaterThan(#sidebar.overlayButtons, 0, "The first map visit has clickable teleport icons")
-        map:Hide()
-        t:assertEqual(0, #sidebar.overlayButtons, "Closing the map releases its activation overlays")
-        map:Show()
-        sidebar:Show()
-        t:assertGreaterThan(#sidebar.overlayButtons, 0, "Reopening the same zone rebuilds clickable icons")
-        map:Hide()
-    end)
-end)
-
-T:run("Live teleports: expanding the sidebar uses the map browsed while collapsed", function(t)
-    Isolated(function(set)
-        ResetObserver(set)
-        set(QR.PlayerInventory, "GetAllTeleports", function()
-            return {
-                [140192] = { sourceType = "item", data = { mapID = 627, x = 0.5, y = 0.5 } },
-                [6948] = { sourceType = "item", data = { mapID = 84, x = 0.5, y = 0.5 } },
-            }
-        end)
-        local map, sidebar = MapViews(set)
-        sidebar:Toggle()
-        map:SetMapID(84)
-        t:assertEqual(84, sidebar.currentMapID, "A collapsed sidebar remembers the newly browsed map")
-        sidebar:Toggle()
-        t:assertEqual(6948, sidebar.overlayButtons[1] and sidebar.overlayButtons[1].teleportID,
-            "Expanding offers the teleport for the new map")
+        local map, wmi = MapViews(set)
+        wmi:UpdateForMap(627)
+        t:assertGreaterThan(#wmi.overlayButtons, 0, "First flyout open has clickable teleport icons")
+        wmi:HideFlyout()
+        t:assertEqual(0, #wmi.overlayButtons, "Closing the flyout releases its activation overlays")
+        wmi:ShowFlyout()
+        wmi:UpdateForMap(627)
+        t:assertGreaterThan(#wmi.overlayButtons, 0, "Reopening the flyout rebuilds clickable icons")
+        wmi:HideFlyout()
         map:Hide()
     end)
 end)

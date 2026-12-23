@@ -1,4 +1,13 @@
 set -euo pipefail
+if [ -n "${VERSION:-}" ] && [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "::error::Invalid VERSION: $VERSION"
+  exit 1
+fi
+if find QuickRoute -type l | grep -q .; then
+  echo "::error::Symlinks are not allowed under QuickRoute/"
+  exit 1
+fi
+rm -rf dist/QuickRoute
 mkdir -p dist/QuickRoute
 # Package the complete addon tree, including XML, source manifests and licenses.
 # Tests/ also ships because the TOC exposes the in-game /qrtest command.
@@ -16,6 +25,12 @@ for toc in QuickRoute.toc QuickRoute_Camelot.toc; do
   while IFS= read -r entry || [ -n "$entry" ]; do
     entry="${entry%$'\r'}"
     case "$entry" in ''|'#'*) continue ;; esac
+    case "$entry" in
+      /*|*..*|\\*)
+        echo "::error::$toc contains unsafe path: $entry"
+        exit 1
+        ;;
+    esac
     toc_entries=$((toc_entries + 1))
     path="dist/QuickRoute/${entry//\\//}"
     if [ ! -f "$path" ]; then
@@ -29,6 +44,10 @@ for toc in QuickRoute.toc QuickRoute_Camelot.toc; do
   fi
   entries=$((entries + toc_entries))
 done
+if [ ! -s "dist/QuickRoute/Bindings.xml" ]; then
+  echo "::error::Required XML missing: Bindings.xml"
+  exit 1
+fi
 for required in Licenses/QuickRoute-MIT.txt Licenses/AllTheThings-MIT.txt \
   ThirdParty/Mapzeroth-LICENSE.txt ThirdParty/Mapzeroth-NOTICE.md \
   Data/DestinationCatalog.sources.txt; do

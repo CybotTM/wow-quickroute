@@ -42,7 +42,7 @@ end
 local last=retained()
 Mock:FireEvent("ADDON_LOADED","QuickRoute")
 last=log("ADDON_LOADED",last)
-for _, moduleName in ipairs({"PathCalculator", "SecureButtons", "MainFrame", "UI", "TeleportPanel", "MapSidebar", "QuestTeleportButtons"}) do
+for _, moduleName in ipairs({"PathCalculator", "SecureButtons", "MainFrame", "UI", "TeleportPanel", "WorldMapIntegration", "QuestTeleportButtons"}) do
     local object=QR[moduleName]
     local method=moduleName=="PathCalculator" and "BuildGraph" or "Initialize"
     local original=object[method]

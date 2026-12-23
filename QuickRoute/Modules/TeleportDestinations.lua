@@ -112,18 +112,33 @@ function Destinations:RecordHousingPlots()
     if next(points) then QR.db.housingPlots[mapID] = points; Dirty() end
 end
 
+local function SameHouseList(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then return false end
+    for i = 1, #a do
+        local ha, hb = a[i], b[i]
+        if not hb or ha.neighborhoodGUID ~= hb.neighborhoodGUID
+            or ha.houseGUID ~= hb.houseGUID or ha.plotID ~= hb.plotID
+            or ha.houseName ~= hb.houseName then
+            return false
+        end
+    end
+    return true
+end
+
 function Destinations:SetHouses(houses)
-    self.houses = {}
+    local nextHouses = {}
     for _, house in ipairs(type(houses) == "table" and houses or {}) do
         if type(house) == "table" and Public(house.neighborhoodGUID) and Public(house.houseGUID)
             and type(house.neighborhoodGUID) == "string" and type(house.houseGUID) == "string"
             and house.neighborhoodGUID ~= "" and house.houseGUID ~= ""
             and Number(house.plotID) and house.plotID >= 0 then
-            self.houses[#self.houses + 1] = Copy(house)
+            nextHouses[#nextHouses + 1] = Copy(house)
         end
     end
+    local changed = not SameHouseList(self.houses, nextHouses)
+    self.houses = nextHouses
     self:RecordHousingPlots()
-    Dirty()
+    if changed then Dirty() end
 end
 
 function Destinations:GetHousingDestinations(data)
@@ -203,13 +218,19 @@ end
 function Destinations:Initialize()
     if self.frame then return end
     local frame = CreateFrame("Frame")
-    frame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    if frame.RegisterUnitEvent then
+        pcall(frame.RegisterUnitEvent, frame, "UNIT_SPELLCAST_SUCCEEDED", "player")
+    else
+        pcall(frame.RegisterEvent, frame, "UNIT_SPELLCAST_SUCCEEDED")
+    end
+    pcall(frame.RegisterEvent, frame, "PLAYER_ENTERING_WORLD")
     for _, event in ipairs({ "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED",
-        "GARRISON_UPDATE", "ZONE_CHANGED_NEW_AREA" }) do frame:RegisterEvent(event) end
+        "GARRISON_UPDATE", "ZONE_CHANGED_NEW_AREA" }) do
+        pcall(frame.RegisterEvent, frame, event)
+    end
     if C_Housing then
-        frame:RegisterEvent("PLAYER_HOUSE_LIST_UPDATED")
-        frame:RegisterEvent("HOUSE_PLOT_ENTERED")
+        pcall(frame.RegisterEvent, frame, "PLAYER_HOUSE_LIST_UPDATED")
+        pcall(frame.RegisterEvent, frame, "HOUSE_PLOT_ENTERED")
     end
     frame:SetScript("OnEvent", function(_, event, unit, _, spellID)
         if event == "UNIT_SPELLCAST_SUCCEEDED" then

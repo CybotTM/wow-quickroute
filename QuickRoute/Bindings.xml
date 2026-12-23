@@ -1,0 +1,12 @@
+<Bindings>
+    <Binding name="CLICK QuickRouteNextStepButton:LeftButton" header="QUICKROUTE" category="ADDONS"/>
+    <Binding name="QUICKROUTE_OPEN_WAYFINDER" category="ADDONS">
+        if QuickRoute_OpenWayfinder then QuickRoute_OpenWayfinder() end
+    </Binding>
+    <Binding name="QUICKROUTE_TOGGLE_ATLAS" category="ADDONS">
+        if QuickRoute_ToggleAtlas then QuickRoute_ToggleAtlas() end
+    </Binding>
+    <Binding name="QUICKROUTE_TOGGLE_TRACKER" category="ADDONS">
+        if QuickRoute_ToggleTracker then QuickRoute_ToggleTracker() end
+    </Binding>
+</Bindings>

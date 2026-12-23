@@ -150,7 +150,8 @@ function PlayerInventory:ScanBags()
     -- because those bags report their slots.
     local slotsPerBag, totalSlots = {}, 0
     for bagID = 0, maxBags do
-        local n = SafeGetContainerNumSlots(bagID) or 0
+        local okN, n = pcall(SafeGetContainerNumSlots, bagID)
+        if not okN or not QR.IsPublicNumber(n) or n < 0 then n = 0 end
         slotsPerBag[bagID] = n
         totalSlots = totalSlots + n
     end
@@ -161,28 +162,26 @@ function PlayerInventory:ScanBags()
 
     wipe(self.teleportItems)
 
-    -- Scan bags 0 (backpack) through NUM_BAG_SLOTS. The slot counts come from
-    -- the pass above rather than being asked for a second time -- this runs on
-    -- every bag event.
+    -- Scan bags 0 (backpack) through NUM_BAG_SLOTS. Check itemID before
+    -- fetching full info table to avoid allocating a table for non-teleport slots.
     for bagID = 0, maxBags do
         local numSlots = slotsPerBag[bagID]
         for slot = 1, numSlots do
-            local itemInfo = SafeGetContainerItemInfo(bagID, slot)
-            if itemInfo and itemInfo.itemID then
-                local itemID = itemInfo.itemID
-                -- Check if this item is in our teleport data
-                if QR.TeleportItemsData and QR.TeleportItemsData[itemID] then
-                    local data = QR.TeleportItemsData[itemID]
-                    -- Skip toys since they're handled separately
-                    if data.type ~= QR.TeleportTypes.TOY then
-                        self.teleportItems[itemID] = {
-                            id = itemID,
-                            data = data,
-                            bagID = bagID,
-                            slot = slot,
-                            count = itemInfo.stackCount or 1,
-                        }
-                    end
+            local okID, itemID = pcall(SafeGetContainerItemID, bagID, slot)
+            if okID and QR.IsPublicPositiveInt(itemID) and QR.TeleportItemsData and QR.TeleportItemsData[itemID] then
+                local data = QR.TeleportItemsData[itemID]
+                -- Skip toys since they're handled separately
+                if data.type ~= QR.TeleportTypes.TOY then
+                    local okInfo, itemInfo = pcall(SafeGetContainerItemInfo, bagID, slot)
+                    local count = (okInfo and type(itemInfo) == "table" and QR.IsPublicNumber(itemInfo.stackCount))
+                        and itemInfo.stackCount or 1
+                    self.teleportItems[itemID] = {
+                        id = itemID,
+                        data = data,
+                        bagID = bagID,
+                        slot = slot,
+                        count = count,
+                    }
                 end
             end
         end
@@ -197,8 +196,8 @@ end
 function PlayerInventory:ScanEquipped()
     if not GetInventoryItemID then return self.teleportItems end
     for _, slotID in ipairs(EquipSlots()) do
-        local itemID = GetInventoryItemID("player", slotID)
-        if itemID and QR.TeleportItemsData[itemID] then
+        local okID, itemID = pcall(GetInventoryItemID, "player", slotID)
+        if okID and QR.IsPublicPositiveInt(itemID) and QR.TeleportItemsData[itemID] then
             local data = QR.TeleportItemsData[itemID]
             -- Skip toys since they're handled separately
             if data.type ~= QR.TeleportTypes.TOY then
@@ -702,17 +701,21 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
     end
 
     -- Set a new timer
-    debounceTimer = C_Timer.NewTimer(DEBOUNCE_DELAY, function()
-        -- Bags, spells and cooldowns churn constantly during a fight, and
-        -- scanning them walks every bag slot and every known teleport. Leaving
-        -- pendingScan set makes the rest of the fight's events fold into this
-        -- one deferred scan, which the leave-combat callback then runs.
-        if InCombatLockdown() then
-            PlayerInventory.scanDeferredByCombat = true
-            return
-        end
+    if C_Timer and C_Timer.NewTimer then
+        debounceTimer = C_Timer.NewTimer(DEBOUNCE_DELAY, function()
+            -- Bags, spells and cooldowns churn constantly during a fight, and
+            -- scanning them walks every bag slot and every known teleport. Leaving
+            -- pendingScan set makes the rest of the fight's events fold into this
+            -- one deferred scan, which the leave-combat callback then runs.
+            if InCombatLockdown() then
+                PlayerInventory.scanDeferredByCombat = true
+                return
+            end
+            PlayerInventory:RunDeferredScan()
+        end)
+    else
         PlayerInventory:RunDeferredScan()
-    end)
+    end
 end)
 
 -------------------------------------------------------------------------------

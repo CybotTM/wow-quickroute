@@ -4,6 +4,7 @@ local ADDON_NAME, QR = ...
 
 -- Cache frequently-used globals for performance
 local math_max = math.max
+local type, pcall = type, pcall
 local table_insert = table.insert
 local CreateFrame = CreateFrame
 
@@ -53,6 +54,26 @@ function QR.SkinScrollBar(scrollFrame)
         track:SetColorTexture(0.08, 0.08, 0.1, 0.3)
         scrollBar._modernTrack = track
     end
+
+    -- Hide scrollbar when content fits inside the viewport (prevents floating bar over empty parchment)
+    scrollFrame.scrollBarHideable = true
+    local function UpdateScrollBarVisibility(sf, _, yrange)
+        local range = yrange
+        if range == nil and sf.GetVerticalScrollRange then
+            range = sf:GetVerticalScrollRange()
+        end
+        if scrollBar.SetShown then
+            scrollBar:SetShown(type(range) == "number" and range > 0.5)
+        end
+    end
+    if scrollFrame.HookScript and not scrollFrame._qrScrollHooked then
+        scrollFrame._qrScrollHooked = true
+        pcall(scrollFrame.HookScript, scrollFrame, "OnScrollRangeChanged", UpdateScrollBarVisibility)
+        pcall(scrollFrame.HookScript, scrollFrame, "OnShow", function(sf)
+            UpdateScrollBarVisibility(sf)
+        end)
+    end
+    UpdateScrollBarVisibility(scrollFrame)
 end
 
 --- Create a modern flat button (replaces UIPanelButtonTemplate).
@@ -62,15 +83,18 @@ end
 -- @param height number Button height (default 22)
 -- @return Button The created button
 function QR.CreateModernButton(parent, width, height)
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    local tmpl = _G.BackdropTemplateMixin and "BackdropTemplate" or nil
+    local btn = CreateFrame("Button", nil, parent, tmpl)
     btn:SetSize(width or 80, height or 22)
-    btn:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Buttons\\WHITE8x8",
-        edgeSize = 1,
-    })
-    btn:SetBackdropColor(0.12, 0.12, 0.15, 0.9)
-    btn:SetBackdropBorderColor(0.3, 0.3, 0.35, 0.8)
+    if btn.SetBackdrop then
+        btn:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        btn:SetBackdropColor(0.12, 0.12, 0.15, 0.9)
+        btn:SetBackdropBorderColor(0.3, 0.3, 0.35, 0.8)
+    end
 
     local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     fs:SetPoint("CENTER")
@@ -79,12 +103,16 @@ function QR.CreateModernButton(parent, width, height)
     -- Hover/leave border highlight (HookScript survives later SetScript calls)
     if btn.HookScript then
         btn:HookScript("OnEnter", function(self)
-            self:SetBackdropColor(0.2, 0.2, 0.25, 0.9)
-            self:SetBackdropBorderColor(0.5, 0.5, 0.55, 1)
+            if self.SetBackdropColor then
+                self:SetBackdropColor(0.2, 0.2, 0.25, 0.9)
+                self:SetBackdropBorderColor(0.5, 0.5, 0.55, 1)
+            end
         end)
         btn:HookScript("OnLeave", function(self)
-            self:SetBackdropColor(0.12, 0.12, 0.15, 0.9)
-            self:SetBackdropBorderColor(0.3, 0.3, 0.35, 0.8)
+            if self.SetBackdropColor then
+                self:SetBackdropColor(0.12, 0.12, 0.15, 0.9)
+                self:SetBackdropBorderColor(0.3, 0.3, 0.35, 0.8)
+            end
         end)
     end
 
@@ -99,15 +127,18 @@ end
 -- @return CheckButton-like Frame The created checkbox
 function QR.CreateModernCheckbox(parent, size)
     size = size or 20
-    local cb = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    local tmpl = _G.BackdropTemplateMixin and "BackdropTemplate" or nil
+    local cb = CreateFrame("Button", nil, parent, tmpl)
     cb:SetSize(size, size)
-    cb:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Buttons\\WHITE8x8",
-        edgeSize = 1,
-    })
-    cb:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
-    cb:SetBackdropBorderColor(0.35, 0.35, 0.4, 0.8)
+    if cb.SetBackdrop then
+        cb:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        cb:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
+        cb:SetBackdropBorderColor(0.35, 0.35, 0.4, 0.8)
+    end
 
     local checkmark = cb:CreateTexture(nil, "OVERLAY")
     checkmark:SetAllPoints(cb)
@@ -120,10 +151,10 @@ function QR.CreateModernCheckbox(parent, size)
         isChecked = val and true or false
         if isChecked then
             checkmark:Show()
-            cb:SetBackdropBorderColor(0.3, 0.8, 0.3, 0.9)
+            if cb.SetBackdropBorderColor then cb:SetBackdropBorderColor(0.3, 0.8, 0.3, 0.9) end
         else
             checkmark:Hide()
-            cb:SetBackdropBorderColor(0.35, 0.35, 0.4, 0.8)
+            if cb.SetBackdropBorderColor then cb:SetBackdropBorderColor(0.35, 0.35, 0.4, 0.8) end
         end
     end
     function cb:GetChecked()
@@ -138,10 +169,10 @@ function QR.CreateModernCheckbox(parent, size)
     -- Hover highlight
     if cb.HookScript then
         cb:HookScript("OnEnter", function(self)
-            self:SetBackdropColor(0.15, 0.15, 0.2, 0.9)
+            if self.SetBackdropColor then self:SetBackdropColor(0.15, 0.15, 0.2, 0.9) end
         end)
         cb:HookScript("OnLeave", function(self)
-            self:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
+            if self.SetBackdropColor then self:SetBackdropColor(0.08, 0.08, 0.1, 0.9) end
         end)
     end
 
@@ -156,35 +187,48 @@ end
 -- @return Button The created button
 function QR.CreateModernIconButton(parent, size, glyph)
     size = size or 18
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    local tmpl = _G.BackdropTemplateMixin and "BackdropTemplate" or nil
+    local btn = CreateFrame("Button", nil, parent, tmpl)
     btn:SetSize(size, size)
-    btn:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-    })
-    btn:SetBackdropColor(0, 0, 0, 0)
+    if btn.SetBackdrop then
+        btn:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+        })
+        btn:SetBackdropColor(0, 0, 0, 0)
+    end
 
     local nativeRefresh = not glyph or glyph == "\226\134\187"
+    local hasRefreshAtlas = nativeRefresh and (
+        (QR.Chrome and QR.Chrome.HasAtlas and QR.Chrome:HasAtlas("UI-RefreshButton"))
+        or (_G.C_Texture and _G.C_Texture.GetAtlasInfo and _G.C_Texture.GetAtlasInfo("UI-RefreshButton") ~= nil)
+    )
     local icon
-    if nativeRefresh then
+    local isTexture = false
+    if hasRefreshAtlas then
         icon = btn:CreateTexture(nil, "OVERLAY")
         icon:SetSize(size - 2, size - 2)
-        icon:SetAtlas("UI-RefreshButton")
+        if QR.Chrome and QR.Chrome.ApplyVerifiedAtlas then
+            QR.Chrome:ApplyVerifiedAtlas(icon, "UI-RefreshButton", nil, false)
+        elseif icon.SetAtlas then
+            pcall(icon.SetAtlas, icon, "UI-RefreshButton")
+        end
+        isTexture = true
     else
         icon = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        icon:SetText(glyph)
+        icon:SetText(nativeRefresh and "R" or glyph)
     end
     icon:SetPoint("CENTER", 0, 0)
-    local setColor = nativeRefresh and icon.SetVertexColor or icon.SetTextColor
+    local setColor = isTexture and icon.SetVertexColor or icon.SetTextColor
     setColor(icon, 0.6, 0.6, 0.65)
     btn._icon = icon
 
     if btn.HookScript then
         btn:HookScript("OnEnter", function(self)
-            self:SetBackdropColor(0.2, 0.2, 0.25, 0.6)
+            if self.SetBackdropColor then self:SetBackdropColor(0.2, 0.2, 0.25, 0.6) end
             setColor(icon, 1, 1, 1)
         end)
         btn:HookScript("OnLeave", function(self)
-            self:SetBackdropColor(0, 0, 0, 0)
+            if self.SetBackdropColor then self:SetBackdropColor(0, 0, 0, 0) end
             setColor(icon, 0.6, 0.6, 0.65)
         end)
     end
@@ -194,9 +238,13 @@ end
 
 function QR.FitWindowScale(frame, requested)
     local width, height = UIParent:GetWidth(), UIParent:GetHeight()
-    local scale = requested or 1
-    if width and width > 40 and height and height > 40 then
-        scale = math.min(scale, (width-24)/frame:GetWidth(), (height-24)/frame:GetHeight())
+    local fw = frame.GetWidth and frame:GetWidth()
+    local fh = frame.GetHeight and frame:GetHeight()
+    local scale = (QR.IsPublicNumber and QR.IsPublicNumber(requested) and requested > 0) and requested or 1
+    if QR.IsPublicNumber and QR.IsPublicNumber(width) and QR.IsPublicNumber(height)
+        and QR.IsPublicNumber(fw) and QR.IsPublicNumber(fh)
+        and width > 40 and height > 40 and fw > 0 and fh > 0 then
+        scale = math.min(scale, (width - 24) / fw, (height - 24) / fh)
     end
     frame:SetScale(math.max(0.5, scale))
 end
@@ -238,7 +286,8 @@ function QR.CreateStandardWindow(options)
     assert(options.height, "CreateStandardWindow: height required")
 
     -- Create main frame with backdrop
-    local frame = CreateFrame("Frame", options.name, UIParent, "BackdropTemplate")
+    local tmpl = _G.BackdropTemplateMixin and "BackdropTemplate" or nil
+    local frame = CreateFrame("Frame", options.name, UIParent, tmpl)
     frame:SetSize(options.width, options.height)
 
     -- Restore saved position or use default
@@ -279,8 +328,14 @@ function QR.CreateStandardWindow(options)
     frame:SetToplevel(true)
     frame:HookScript("OnShow", function(self) self:Raise() end)
 
-    -- Allow ESC key to close the frame
-    table_insert(UISpecialFrames, options.name)
+    -- Allow ESC key to close the frame (deduplicated)
+    local alreadyRegistered = false
+    for _, existing in ipairs(UISpecialFrames) do
+        if existing == options.name then alreadyRegistered = true break end
+    end
+    if not alreadyRegistered then
+        table_insert(UISpecialFrames, options.name)
+    end
 
     -- Sync isShowing when frame is hidden by any means (ESC, frame:Hide(), etc.)
     -- Without this, closing via ESC leaves isShowing=true, causing the UI to
@@ -292,15 +347,22 @@ function QR.CreateStandardWindow(options)
     end
 
     -- Opaque reading surface; underlying panels must not show through text.
-    frame:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        tile = true,
-        tileSize = 16,
-        edgeSize = 16,
-        insets = { left = 4, right = 4, top = 4, bottom = 4 }
-    })
-    frame:SetBackdropColor(0.08, 0.08, 0.1, 1)
+    if frame.SetBackdrop then
+        frame:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = true,
+            tileSize = 16,
+            edgeSize = 16,
+            insets = { left = 4, right = 4, top = 4, bottom = 4 }
+        })
+        frame:SetBackdropColor(0.08, 0.08, 0.1, 1)
+    else
+        local bg = frame:CreateTexture(nil, "BACKGROUND", nil, -1)
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.08, 0.08, 0.1, 1)
+        frame._solidBg = bg
+    end
 
     -- Title (simple gold text at top-left, no ornate header texture)
     local titleText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -310,11 +372,13 @@ function QR.CreateStandardWindow(options)
     frame.titleText = titleText
 
     -- Close button (modern flat style)
-    local closeButton = CreateFrame("Button", nil, frame, "BackdropTemplate")
+    local closeButton = CreateFrame("Button", nil, frame, tmpl)
     closeButton:SetSize(22, 22)
     closeButton:SetPoint("TOPRIGHT", -4, -4)
-    closeButton:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    closeButton:SetBackdropColor(0, 0, 0, 0)
+    if closeButton.SetBackdrop then
+        closeButton:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
+        closeButton:SetBackdropColor(0, 0, 0, 0)
+    end
 
     local closeTxt = closeButton:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     closeTxt:SetPoint("CENTER", 0, 0)
@@ -323,11 +387,11 @@ function QR.CreateStandardWindow(options)
 
     if closeButton.HookScript then
         closeButton:HookScript("OnEnter", function(self)
-            self:SetBackdropColor(0.6, 0.15, 0.15, 0.8)
+            if self.SetBackdropColor then self:SetBackdropColor(0.6, 0.15, 0.15, 0.8) end
             closeTxt:SetTextColor(1, 1, 1)
         end)
         closeButton:HookScript("OnLeave", function(self)
-            self:SetBackdropColor(0, 0, 0, 0)
+            if self.SetBackdropColor then self:SetBackdropColor(0, 0, 0, 0) end
             closeTxt:SetTextColor(0.6, 0.6, 0.6)
         end)
     end
@@ -418,18 +482,21 @@ function QR.CreateTabBar(frame, tabs, onTabClick)
     local tabButtons = {}
     local tabWidth = math_max(80, (frame:GetWidth() - 4) / #tabs)
     local TAB_HEIGHT = 28
+    local tmpl = _G.BackdropTemplateMixin and "BackdropTemplate" or nil
 
     for i, tabInfo in ipairs(tabs) do
-        local btn = CreateFrame("Button", nil, frame, "BackdropTemplate")
+        local btn = CreateFrame("Button", nil, frame, tmpl)
         btn:SetSize(tabWidth, TAB_HEIGHT)
         btn:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", (i - 1) * tabWidth + 2, 2)
-        btn:SetBackdrop({
-            bgFile = "Interface\\Buttons\\WHITE8x8",
-            edgeFile = "Interface\\Buttons\\WHITE8x8",
-            edgeSize = 1,
-        })
-        btn:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
-        btn:SetBackdropBorderColor(0.25, 0.25, 0.3, 0.8)
+        if btn.SetBackdrop then
+            btn:SetBackdrop({
+                bgFile = "Interface\\Buttons\\WHITE8x8",
+                edgeFile = "Interface\\Buttons\\WHITE8x8",
+                edgeSize = 1,
+            })
+            btn:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
+            btn:SetBackdropBorderColor(0.25, 0.25, 0.3, 0.8)
+        end
 
         -- Tab text
         local text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -452,12 +519,12 @@ function QR.CreateTabBar(frame, tabs, onTabClick)
         -- Hover
         if btn.HookScript then
             btn:HookScript("OnEnter", function(self)
-                if not self._isActive then
+                if not self._isActive and self.SetBackdropColor then
                     self:SetBackdropColor(0.12, 0.12, 0.15, 0.9)
                 end
             end)
             btn:HookScript("OnLeave", function(self)
-                if not self._isActive then
+                if not self._isActive and self.SetBackdropColor then
                     self:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
                 end
             end)
@@ -483,14 +550,18 @@ function QR.UpdateTabBarState(tabButtons, activeKey)
     for key, btn in pairs(tabButtons) do
         if key == activeKey then
             btn._isActive = true
-            btn:SetBackdropColor(0.15, 0.15, 0.2, 1)
-            btn:SetBackdropBorderColor(0.4, 0.4, 0.45, 1)
+            if btn.SetBackdropColor then
+                btn:SetBackdropColor(0.15, 0.15, 0.2, 1)
+                btn:SetBackdropBorderColor(0.4, 0.4, 0.45, 1)
+            end
             btn.text:SetTextColor(1, 0.82, 0)
             btn.accent:Show()
         else
             btn._isActive = false
-            btn:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
-            btn:SetBackdropBorderColor(0.25, 0.25, 0.3, 0.8)
+            if btn.SetBackdropColor then
+                btn:SetBackdropColor(0.08, 0.08, 0.1, 0.9)
+                btn:SetBackdropBorderColor(0.25, 0.25, 0.3, 0.8)
+            end
             btn.text:SetTextColor(0.5, 0.5, 0.5)
             btn.accent:Hide()
         end

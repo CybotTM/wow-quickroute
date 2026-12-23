@@ -41,10 +41,10 @@ class PackageAddonTests(unittest.TestCase):
                 self.assertTrue(archive.read("QuickRoute/" + notice))
 
     def test_missing_xml_blocks_packaging(self):
-        (self.addon / "Modules/SettingsHeader.xml").unlink()
+        (self.addon / "Bindings.xml").unlink()
         result = self.package()
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("SettingsHeader.xml", result.stdout)
+        self.assertIn("Bindings.xml", result.stdout)
         self.assertFalse((self.root / "dist/QuickRoute-package-test.zip").exists())
 
     def test_missing_upstream_license_blocks_packaging(self):

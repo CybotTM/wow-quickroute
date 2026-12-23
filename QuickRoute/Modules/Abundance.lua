@@ -60,7 +60,7 @@ function Abundance:GetActive()
     local x, y = info.position.x, info.position.y
     if info.position.GetXY then x, y = info.position:GetXY() end
     if not (IsUsable(x) and IsUsable(y)) or type(x) ~= "number" or type(y) ~= "number"
-        or x <= 0 or x >= 1 or y <= 0 or y >= 1 then
+        or not (x > 0 and x < 1 and y > 0 and y < 1) then
         return nil, returned
     end
     local name = IsUsable(info.name) and type(info.name) == "string" and info.name or nil

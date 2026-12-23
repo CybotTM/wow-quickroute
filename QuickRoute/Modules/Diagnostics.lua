@@ -43,7 +43,7 @@ end
 function Diagnostics:RecordError(message, stack)
     if not QR.db then return end
     self:Trace("lua-error", tostring(message), { stack = stack }, "ERROR")
-    QR.db.errors = QR.db.errors or {}
+    if type(QR.db.errors) ~= "table" then QR.db.errors = {} end
     local text = tostring(message)
     -- Collapse a repeat rather than filling the buffer with one error.
     local last = QR.db.errors[#QR.db.errors]
@@ -65,7 +65,7 @@ end
 -- the fact rather than reaching into RefreshList.
 function Diagnostics:RecordRefresh()
     if not QR.db then return end
-    QR.db.refreshes = QR.db.refreshes or {}
+    if type(QR.db.refreshes) ~= "table" then QR.db.refreshes = {} end
     local panel = QR.TeleportPanel
     local inv = QR.PlayerInventory
     push(QR.db.refreshes, {
@@ -470,20 +470,29 @@ end
 
 local function PlayerPosition()
     if not (C_Map and C_Map.GetBestMapForUnit) then return nil end
-    local mapID = C_Map.GetBestMapForUnit("player")
-    if not mapID then return nil end
+    local okM, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+    if not okM or not QR.IsPublicPositiveInt(mapID) then return nil end
     local x, y
     if C_Map.GetPlayerMapPosition then
-        local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-        if pos then
-            if pos.GetXY then x, y = pos:GetXY() else x, y = pos.x, pos.y end
+        local okP, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+        if okP and pos and not (issecretvalue and issecretvalue(pos)) then
+            if pos.GetXY then
+                local okXY, px, py = pcall(pos.GetXY, pos)
+                if okXY then x, y = px, py end
+            else
+                x, y = pos.x, pos.y
+            end
+            if not QR.IsPublicNumber(x) then x = nil end
+            if not QR.IsPublicNumber(y) then y = nil end
         end
     end
     return mapID, x, y
 end
 
 local function OnTaxi()
-    return (UnitOnTaxi and UnitOnTaxi("player")) and true or false
+    if not UnitOnTaxi then return false end
+    local ok, onTaxi = pcall(UnitOnTaxi, "player")
+    return ok and QR.IsPublicBoolean(onTaxi) and onTaxi or false
 end
 
 local function MakeEntry(level, category, message, fields)
@@ -695,11 +704,13 @@ Diagnostics.TrimStack = TrimStack
 function Diagnostics:TraceWindow(action, tab, reason, extra)
     if not self:IsTracing() then return end
     local mf = QR.MainFrame
+    local trackerShowing = QR.RouteTracker and QR.RouteTracker.isShowing or false
     local fields = {
         action = action,
         tab = tab,
         reason = reason or "unspecified",
-        wasShowing = mf and mf.isShowing or false,
+        wasShowing = (mf and mf.isShowing) or (tab == "route" and trackerShowing) or false,
+        trackerShowing = trackerShowing,
         activeTab = mf and mf.activeTab,
         closeCount = mf and mf.closeCount,
         -- From TraceWindow outwards; the frames after the MainFrame method
@@ -1061,7 +1072,7 @@ function Reminder:IsSafeMoment()
     if self.loading then return false, "loading" end
     if IsInInstance then
         local ok, inInstance = pcall(IsInInstance)
-        if not ok or inInstance then return false, "instance" end
+        if not ok or (issecretvalue and issecretvalue(inInstance)) or inInstance then return false, "instance" end
     end
     if IsEncounterInProgress and IsEncounterInProgress() then return false, "encounter" end
     local secure = QR.SecureButtons

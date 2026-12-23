@@ -43,16 +43,23 @@ function PlayerInfo:GetFaction()
     if cachedFaction and cachedFaction ~= "Neutral" then
         return cachedFaction
     end
-    cachedFaction = UnitFactionGroup("player") or "Alliance"
-    return cachedFaction
+    if UnitFactionGroup then
+        local ok, faction = pcall(UnitFactionGroup, "player")
+        if ok and QR.IsPublicString(faction) and faction ~= "" then
+            cachedFaction = faction
+        end
+    end
+    return cachedFaction or "Alliance"
 end
 
 --- Get player class as uppercase token like "MAGE", "DRUID" (cached)
 -- @return string The uppercase class token
 function PlayerInfo:GetClass()
-    if not cachedClass then
-        local _, classToken = UnitClass("player")
-        cachedClass = classToken
+    if not cachedClass and UnitClass then
+        local ok, _, classToken = pcall(UnitClass, "player")
+        if ok and QR.IsPublicString(classToken) and classToken ~= "" then
+            cachedClass = classToken
+        end
     end
     return cachedClass
 end
@@ -117,18 +124,25 @@ end
 function PlayerInfo:HasEngineering()
     if cachedHasEngineering == nil then
         cachedHasEngineering = false
-        local prof1, prof2 = GetProfessions()
+        if not GetProfessions or not GetProfessionInfo then
+            return cachedHasEngineering
+        end
+        local okP, prof1, prof2 = pcall(GetProfessions)
+        if not okP then
+            return cachedHasEngineering
+        end
 
         -- Helper to check if a profession index is Engineering
         local function CheckProfession(profIndex)
-            if not profIndex then return false end
-            local name, _, _, _, _, _, skillLineID = GetProfessionInfo(profIndex)
+            if not profIndex or (issecretvalue and issecretvalue(profIndex)) then return false end
+            local okI, name, _, _, _, _, _, skillLineID = pcall(GetProfessionInfo, profIndex)
+            if not okI then return false end
             -- Check skill line ID (locale-independent)
-            if skillLineID == ENGINEERING_SKILL_LINE_ID then
+            if QR.IsPublicNumber(skillLineID) and skillLineID == ENGINEERING_SKILL_LINE_ID then
                 return true
             end
             -- Fallback for older API versions that don't return skillLineID
-            if name and (name == "Engineering" or name == "Ingenieurwesen" or name == "Ingénierie") then
+            if QR.IsPublicString(name) and (name == "Engineering" or name == "Ingenieurwesen" or name == "Ingénierie") then
                 return true
             end
             return false
@@ -149,16 +163,20 @@ end
 function PlayerInfo:IsOnAnyMap(mapIDs)
     if not mapIDs or #mapIDs == 0 then return true end
     if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetMapInfo) then return true end
-    local mapID = C_Map.GetBestMapForUnit("player")
-    if not mapID then return true end
+    local okM, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+    if not okM or not QR.IsPublicPositiveInt(mapID) then return true end
     local wanted = {}
     for _, id in ipairs(mapIDs) do wanted[id] = true end
     local guard = 0
     while mapID and guard < 16 do
         if wanted[mapID] then return true end
-        local info = C_Map.GetMapInfo(mapID)
-        mapID = info and info.parentMapID
-        if mapID == 0 then mapID = nil end
+        local okInfo, info = pcall(C_Map.GetMapInfo, mapID)
+        local parent = okInfo and type(info) == "table" and info.parentMapID or nil
+        if not QR.IsPublicPositiveInt(parent) then
+            mapID = nil
+        else
+            mapID = parent
+        end
         guard = guard + 1
     end
     return false

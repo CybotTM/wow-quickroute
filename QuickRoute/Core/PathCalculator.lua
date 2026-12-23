@@ -165,6 +165,18 @@ local function GetCachedIsFlyable(mapID)
     return false
 end
 
+--- Signature of the player's current map, flight permission, and movement
+-- speeds so cosmetic mount events do not trigger a full graph rebuild.
+local function GetMovementSignature()
+    local tt = QR.TravelTime
+    if not tt then return nil end
+    local mapID = tt.GetCurrentMapID and tt:GetCurrentMapID() or nil
+    local flyable = GetCachedIsFlyable(mapID) and 1 or 0
+    local groundSpeed = tt.GetMovementSpeed and tt:GetMovementSpeed(mapID, "ground") or 0
+    local speed = tt.GetMovementSpeed and tt:GetMovementSpeed(mapID) or 0
+    return string_format("%s:%d:%.2f:%.2f", tostring(mapID), flyable, groundSpeed, speed)
+end
+
 local flyableCacheFrame = CreateFrame("Frame")
 for _, event in ipairs({ "ZONE_CHANGED_NEW_AREA", "TAXI_NODE_STATUS_CHANGED", "TAXIMAP_OPENED",
     "PLAYER_MOUNT_DISPLAY_CHANGED", "PLAYER_CONTROL_GAINED" }) do
@@ -174,6 +186,12 @@ end
 -- @param event string The event name, recorded as the rebuild's reason
 function PathCalculator:OnMovementEvent(event)
     if QR.TravelTime.ClearMovementCache then QR.TravelTime:ClearMovementCache() end
+    if event == "PLAYER_MOUNT_DISPLAY_CHANGED" or event == "PLAYER_CONTROL_GAINED" then
+        local sig = GetMovementSignature()
+        if self.graph and self.graphMovementSignature and sig == self.graphMovementSignature then
+            return
+        end
+    end
     self.graphDirty = true
     self.dirtyReason = "movement:" .. tostring(event)
 end
@@ -331,7 +349,6 @@ function PathCalculator:BuildGraph()
     local t_portals = clock and clock()
     success, err = pcall(function()
         self:AddPortalConnections()
-        self:AddConditionalConnections()
     end)
     Timed("portals", t_portals)
     if not success then
@@ -341,6 +358,52 @@ function PathCalculator:BuildGraph()
     end
 
     if not Pause() then return self.graph, self.lastBuildSucceeded == true end
+
+    -- Add conditional transition nodes and edges in chunks so Pause() stays
+    -- outside pcall (Lua 5.1 forbids yielding across a C-call boundary).
+    local transitions = QR.TravelTransitions
+    if transitions then
+        local CONDITIONAL_CHUNK = 32
+        local nodeIDs = {}
+        for id in pairs(transitions.nodes) do
+            table_insert(nodeIDs, id)
+        end
+        table_sort(nodeIDs)
+        for startIdx = 1, #nodeIDs, CONDITIONAL_CHUNK do
+            local endIdx = math_min(startIdx + CONDITIONAL_CHUNK - 1, #nodeIDs)
+            local t_chunk = clock and clock()
+            success, err = pcall(function()
+                self:AddConditionalNodeRange(nodeIDs, startIdx, endIdx)
+            end)
+            Timed("portals", t_chunk)
+            if not success then
+                QR:Error("AddConditionalConnections failed: " .. tostring(err))
+                buildSuccess = false
+                buildError = buildError or err
+                break
+            end
+            if not Pause() then return self.graph, self.lastBuildSucceeded == true end
+        end
+
+        if success then
+            local edges = transitions.edges
+            for startIdx = 1, #edges, CONDITIONAL_CHUNK do
+                local endIdx = math_min(startIdx + CONDITIONAL_CHUNK - 1, #edges)
+                local t_chunk = clock and clock()
+                success, err = pcall(function()
+                    self:AddConditionalEdgeRange(edges, startIdx, endIdx)
+                end)
+                Timed("portals", t_chunk)
+                if not success then
+                    QR:Error("AddConditionalConnections failed: " .. tostring(err))
+                    buildSuccess = false
+                    buildError = buildError or err
+                    break
+                end
+                if not Pause() then return self.graph, self.lastBuildSucceeded == true end
+            end
+        end
+    end
 
     -- Add player teleport edges
     local t_teleports = clock and clock()
@@ -573,7 +636,10 @@ function PathCalculator:BuildGraph()
     if buildSuccess and shape == self.lastGraphShape and D and D.PerfCount then
         D:PerfCount("rebuild-same:" .. reason)
     end
-    if buildSuccess then self.lastGraphShape = shape end
+    if buildSuccess then
+        self.lastGraphShape = shape
+        self.graphMovementSignature = GetMovementSignature()
+    end
     QR:Log("INFO", string_format("BuildGraph complete: %d nodes, %d edges, success=%s",
         nodeCount, edgeCount, tostring(buildSuccess)))
     self.lastBuildSucceeded = buildSuccess
@@ -590,11 +656,13 @@ function PathCalculator:BuildGraph()
     return self.graph, buildSuccess
 end
 
---- Add sourced access-gated portals and explicit NPC phase changes.
-function PathCalculator:AddConditionalConnections()
+--- Add a slice of conditional transition nodes to self.graph.
+function PathCalculator:AddConditionalNodeRange(nodeIDs, startIdx, endIdx)
     local transitions = QR.TravelTransitions
     if not transitions then return end
-    for id, data in pairs(transitions.nodes) do
+    for i = startIdx, endIdx do
+        local id = nodeIDs[i]
+        local data = transitions.nodes[id]
         local node = {}
         for key, value in pairs(data) do node[key] = value end
         local mapID, x, y = self:ResolveMapPosition(node.mapID, node.x, node.y)
@@ -602,7 +670,12 @@ function PathCalculator:AddConditionalConnections()
         node.nodeType = "transition"
         self.graph:AddNode("Travel:" .. id, node)
     end
-    for _, edge in ipairs(transitions.edges) do
+end
+
+--- Add a slice of conditional transition edges to self.graph.
+function PathCalculator:AddConditionalEdgeRange(edges, startIdx, endIdx)
+    for i = startIdx, endIdx do
+        local edge = edges[i]
         local from, to = "Travel:" .. edge.from, "Travel:" .. edge.to
         local seconds = edge.cost or (edge.method == "phaseswitch" and 10
             or edge.method == "flight" and 120
@@ -633,6 +706,18 @@ function PathCalculator:AddConditionalConnections()
         add(from, to)
         if not edge.oneway then add(to, from) end
     end
+end
+
+--- Add sourced access-gated portals and explicit NPC phase changes.
+function PathCalculator:AddConditionalConnections()
+    local transitions = QR.TravelTransitions
+    if not transitions then return end
+    local nodeIDs = {}
+    for id in pairs(transitions.nodes) do
+        table_insert(nodeIDs, id)
+    end
+    self:AddConditionalNodeRange(nodeIDs, 1, #nodeIDs)
+    self:AddConditionalEdgeRange(transitions.edges, 1, #transitions.edges)
 end
 
 --- Connect all nodes that share the same mapID with walking edges
@@ -1303,11 +1388,13 @@ end
 -- @param from string Node the step starts at
 -- @param to string Node the step leads to
 -- @param destination table|nil {mapID, x, y}; the current one when omitted
-function PathCalculator:ExcludeEdge(from, to, destination)
+function PathCalculator:ExcludeEdge(from, to, destination, strictDestination)
     if from == nil or to == nil then return false end
+    local key = ResolvedJourneyKey(self, destination)
+    if strictDestination and not key then return false end
     -- `true` when no destination is known at all: a refusal that applies until
     -- it is cleared is safer than one that silently applies to nothing.
-    excludedEdges[EdgeKey(from, to)] = ResolvedJourneyKey(self, destination) or currentJourney or true
+    excludedEdges[EdgeKey(from, to)] = key or currentJourney or true
     return true
 end
 

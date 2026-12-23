@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased]
+
+## [1.24.0] - 2026-12-23
+
+### Added
+- v4 Blizzard-native 4-tier chrome architecture (`Utils/Chrome.lua`): Live Travel Strip HUD (default compact display), parchment Route Details Drawer, standalone War Table Teleport Atlas (`Tiles`, `Table`, `Journal` views, Favorites, Hero's Path filter, Pin toggle, live search, empty state), and obsidian-bezel Wayfinder spotlight search (`/qr to`).
+- Global keybindings (`Bindings.xml`) for Open Wayfinder, Toggle Teleport Atlas, Toggle Live Travel Strip, and Use/Advance Next Route Step.
+- Native `Menu.ModifyMenu` right-click context menu integration (`Modules/ContextMenus.lua`) for Quest Tracker, Quest Log, Party/Raid units, and LFG search results.
+- Circular World Map button with Top-5 nearby teleports & zone-route flyout (`Modules/WorldMapIntegration.lua`).
+- Centralized `Utils/Defaults.lua` with `DB_VERSION = 2` migration, boundary validators (`QR.IsPublic*`, `QR.EscapeUI`), and opt-out toggles under Blizzard UI Integrations in Settings.
+- Pre-click 2-click equippable tooltip hint (`QR.AddEquippableTooltipHint`), parchment-safe WCAG AA hex constants, and `TravelRequirements:GetActivePhase`.
+
+### Changed
+- Default `routeViewMode` is `"compact"` (Live Travel Strip), `questButtonMode` is `"supertracked"`, and `mapClickModifier` is `"off"` (opt-in `shift-right`, `alt-right`, `ctrl-right`).
+- Diagnostics controls moved into a dedicated **Diagnostics** subcategory inside Settings.
+- Removed deprecated v3 UI modules (`MiniTeleportPanel.lua`, `MapSidebar.lua`, `MapTeleportButton.lua`, `DungeonPicker.lua`, `RouteHelp.lua`, `SettingsHeader.xml`).
+
+### Fixed
+- Wayfinder freeze when opening destination search: `GetWatchedQuestWaypoints` and `GetSearchQuestWaypoints` now share a single `scanBatch` across quests instead of repeating `GetQuestsOnMap` scans per unresolved quest (measured at 1,208 ms with 77 quests and 66 scans in the 2026-12-22 retail trace).
+- Skip full graph rebuilds on `PLAYER_MOUNT_DISPLAY_CHANGED` and `PLAYER_CONTROL_GAINED` when map, flight permission, and movement speeds are unchanged.
+- Slice conditional transition nodes and edges (`step:portals`) into chunks of 32 during background graph builds, keeping coroutine yields outside `pcall`.
+- Filter Encounter Journal overview entry `1319` (Keystone Dungeons) in `DungeonData` and add fallback entrance coordinates for `1324` (The Unbinding of Kith'ix) in Vaults of Atal'Utek (`2509`).
+- Report `trackerShowing` and count an open `RouteTracker` in `wasShowing` inside `Diagnostics:TraceWindow`.
+- Security/taint hardening: strict `destination`/`from`/`to` validation in `QuickRouteAPI:RejectStep`, `latestByOwner` cleanup in `Cancel`, newline/secret guards on `macrotext`, `[nocombat]` equippable support in `UpdateNextStepBinding`, SavedVariables corruption guards, `issecretvalue` guards across WoW 12.0+ API boundaries, `QR.EscapeUI` escaping at link/display boundaries, and `scripts/package_addon.sh` safety checks.
+- Performance & stability: prevented double rebuild on `TeleportPanel:Show()`, fixed premature `CooldownTracker` expiry timer wedge, debounced cooldown scans in `QuestTeleportButtons` (respecting `"off"` mode), switched `UNIT_SPELLCAST_*` to `RegisterUnitEvent(..., "player")`, guarded optional events and `Enum.QuestTag.Delve` / `SetGradient` for Forever/Classic, detached `ZoneSurvey` `OnUpdate` when disabled, and added negative caching in `DestinationCatalog`.
+- UI/UX & localization: fixed `RouteTracker` `actionBorder` layer, final-step banner anchor, clickable empty state, and multi-line message height; fixed parchment contrast and `|r` resets on Acquisition & Route Drawers; dynamic `nextText`/`timeDetail` anchors and `deDE` button sizing; `CurrencyPopupButton` overlay `OnHide` cleanup & conditional right-click hint; `WorldMapIntegration` strata for maximized map; accurate `/qrhelp`, Addon Compartment, Minimap, and World Map tooltips; 100% `enUS`/`deDE` key parity.
+
 ## [1.23.2] - 2026-12-10
 
 ### Changed
@@ -528,7 +555,13 @@
 - CI pipeline (luacheck + tests)
 - CurseForge + Wago automated publishing
 
-[Unreleased]: https://github.com/CybotTM/wow-quickroute/compare/v1.21.0...HEAD
+[Unreleased]: https://github.com/CybotTM/wow-quickroute/compare/v1.23.2...HEAD
+[1.23.2]: https://github.com/CybotTM/wow-quickroute/compare/v1.23.1...v1.23.2
+[1.23.1]: https://github.com/CybotTM/wow-quickroute/compare/v1.23.0...v1.23.1
+[1.23.0]: https://github.com/CybotTM/wow-quickroute/compare/v1.22.0...v1.23.0
+[1.22.0]: https://github.com/CybotTM/wow-quickroute/compare/v1.21.2...v1.22.0
+[1.21.2]: https://github.com/CybotTM/wow-quickroute/compare/v1.21.1...v1.21.2
+[1.21.1]: https://github.com/CybotTM/wow-quickroute/compare/v1.21.0...v1.21.1
 [1.21.0]: https://github.com/CybotTM/wow-quickroute/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/CybotTM/wow-quickroute/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/CybotTM/wow-quickroute/compare/v1.18.5...v1.19.0

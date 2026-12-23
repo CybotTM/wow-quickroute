@@ -1,8 +1,29 @@
+-- PhasePanel.lua
 -- Explicit phase assumptions when retail cannot report a remote zone's state.
 local ADDON_NAME, QR = ...
 local ipairs, format = ipairs, string.format
+local CreateFrame = CreateFrame
+local InCombatLockdown = InCombatLockdown
+
 QR.PhasePanel = { rows = {} }
 local Panel = QR.PhasePanel
+
+local INK_PRIMARY = "|cFF1F1912"
+local INK_SUB = "|cFF5C4D3B"
+
+local function StyleStateButton(btn, isActive)
+    if not btn then return end
+    if btn.SetAlpha then
+        btn:SetAlpha(isActive and 1.0 or 0.72)
+    end
+    if not btn._activeBorder then
+        local b = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
+        b:SetAllPoints()
+        b:SetColorTexture(0.85, 0.65, 0.15, 0.28)
+        btn._activeBorder = b
+    end
+    btn._activeBorder:SetShown(isActive and true or false)
+end
 
 function Panel:Refresh()
     if not self.frame or not QR.TravelRequirements then return end
@@ -11,11 +32,19 @@ function Panel:Refresh()
         if row then
             local phaseName = QR.L["PHASE_UNKNOWN"]
             for j, phase in ipairs(zone.phases) do
-                if zone.currentArtID == phase.artID then phaseName = QR.L[j == 1 and "PHASE_PAST" or "PHASE_PRESENT"] end
+                if zone.currentArtID == phase.artID then
+                    phaseName = QR.L[j == 1 and "PHASE_PAST" or "PHASE_PRESENT"]
+                end
             end
             local source = zone.source == "assumed" and QR.L["PHASE_ASSUMED"] or QR.L["PHASE_DETECTED"]
-            row.label:SetText(zone.name .. "  ·  " .. (zone.known and format(source, phaseName) or phaseName))
+            row.label:SetText(INK_PRIMARY .. zone.name .. "|r" .. INK_SUB .. "  ·  "
+                .. (zone.known and format(source, phaseName) or phaseName) .. "|r")
             row.auto:SetText(QR.L["PHASE_AUTO"])
+            StyleStateButton(row.auto, zone.source ~= "assumed")
+            for j, btn in ipairs(row.phaseBtns or {}) do
+                local phase = zone.phases[j]
+                StyleStateButton(btn, zone.source == "assumed" and phase and zone.currentArtID == phase.artID)
+            end
         end
     end
 end
@@ -26,40 +55,136 @@ function Panel:Show()
     if not self.frame then
         local L = QR.L
         local zones = QR.TravelRequirements:GetPhaseOptions()
-        local frame = QR.CreateStandardWindow({name="QuickRoutePhaseFrame",title=L["PHASE_TITLE"],width=580,height=140+#zones*60})
+        local frameW = 420
+        local frameH = 128 + #zones * 76
+        local frame
+        if QR.Chrome and QR.Chrome.CreateParchmentDrawer then
+            frame = QR.Chrome.CreateParchmentDrawer({
+                name = "QuickRoutePhaseFrame",
+                title = L["PHASE_TITLE"],
+                width = frameW,
+                height = frameH,
+                saveKey = "phasePanel",
+                frameStrata = "HIGH",
+            })
+        else
+            frame = QR.CreateStandardWindow({ name = "QuickRoutePhaseFrame", title = L["PHASE_TITLE"], width = frameW, height = frameH })
+        end
         self.frame = frame
-        local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        hint:SetPoint("TOPLEFT", 16, -42)
-        hint:SetSize(548, 48)
+        local host = frame.Content or frame
+
+        local hint = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hint:SetPoint("TOPLEFT", 6, -4)
+        hint:SetWidth(frameW - 44)
         hint:SetJustifyH("LEFT")
-        hint:SetText(L["PHASE_HINT"])
+        hint:SetWordWrap(true)
+        hint:SetText(INK_SUB .. L["PHASE_HINT"] .. "|r")
+        local hintH = math.max(36, (hint.GetStringHeight and hint:GetStringHeight() or 0) + 6)
+        hint:SetHeight(hintH)
+
+        local contentStartY = -hintH - 14
+        frame:SetHeight(math.max(frameH, hintH + 84 + #zones * 76))
+
         for i, zone in ipairs(zones) do
-            local row = {}
+            local row = { phaseBtns = {} }
             self.rows[i] = row
-            row.label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-            row.label:SetPoint("TOPLEFT", 16, -100-(i-1)*60)
-            row.label:SetWidth(548)
+            local rowY = contentStartY - (i - 1) * 76
+            row.label = host:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            row.label:SetPoint("TOPLEFT", 6, rowY)
+            row.label:SetWidth(frameW - 44)
             row.label:SetJustifyH("LEFT")
-            local function button(text, column, artID)
-                local btn = QR.CreateModernButton(frame, 176, 24)
-                btn:SetPoint("TOPLEFT", 16+column*186, -122-(i-1)*60)
+
+            local labels = {
+                L["PHASE_AUTO"],
+                L["PHASE_PAST"],
+                L["PHASE_PRESENT"],
+                L["PHASE_ROUTE_ZIDORMI"] or "Zidormi",
+            }
+            local availW = frameW - 44
+            local gap = 6
+            local natW = {}
+            local sumNat = 0
+            local probe = host:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+            for k, lbl in ipairs(labels) do
+                probe:SetText(lbl)
+                local w = math.max(66, (probe.GetStringWidth and probe:GetStringWidth() or 60) + 18)
+                natW[k] = w
+                sumNat = sumNat + w
+            end
+            probe:Hide()
+            local scale = (availW - gap * 3) / math.max(1, sumNat)
+            local xOff = 6
+            local function button(text, idx, tooltipText, onClick)
+                local w = math.floor(natW[idx] * scale + 0.5)
+                local btn = QR.CreateModernButton(host, w, 22)
+                btn:SetPoint("TOPLEFT", xOff, rowY - 22)
+                xOff = xOff + w + gap
                 btn:SetText(text)
-                btn:SetScript("OnClick", function()
-                    PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-                    if InCombatLockdown() then return end
-                    QR.TravelRequirements:SetPhaseOverride(zone.mapID, artID)
-                    self:Refresh()
-                end)
+                btn:SetScript("OnClick", onClick)
+                if tooltipText then
+                    btn:SetScript("OnEnter", function(owner)
+                        if GameTooltip then
+                            GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+                            GameTooltip:SetText(text, 1, 0.82, 0)
+                            GameTooltip:AddLine(tooltipText, 0.85, 0.85, 0.85, true)
+                            GameTooltip:Show()
+                        end
+                    end)
+                    btn:SetScript("OnLeave", GameTooltip_Hide)
+                end
                 return btn
             end
-            row.auto = button(L["PHASE_AUTO"], 0, nil)
+
+            row.auto = button(labels[1], 1, L["PHASE_AUTO_TT"] or "Detect timeline automatically", function()
+                if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+                if InCombatLockdown() then QR:Print(L["CANNOT_USE_IN_COMBAT"]); return end
+                QR.TravelRequirements:SetPhaseOverride(zone.mapID, nil)
+                self:Refresh()
+            end)
             for j, phase in ipairs(zone.phases) do
-                button(L[j == 1 and "PHASE_PAST" or "PHASE_PRESENT"], j, phase.artID)
+                local lblIdx = j == 1 and 2 or 3
+                local tt = L["PHASE_OVERRIDE_TT"] or "Assume this timeline for route planning (does not change in-game phase)"
+                row.phaseBtns[j] = button(labels[lblIdx], lblIdx, tt, function()
+                    if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+                    if InCombatLockdown() then QR:Print(L["CANNOT_USE_IN_COMBAT"]); return end
+                    QR.TravelRequirements:SetPhaseOverride(zone.mapID, phase.artID)
+                    self:Refresh()
+                end)
             end
+            -- "Route to Zidormi" button for immediate timeline navigation
+            local zidBtn = button(labels[4], 4, L["PHASE_ZIDORMI_TT"] or "Calculate route to Zidormi to switch timeline", function()
+                if QR.PlayUISound then QR.PlayUISound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
+                if InCombatLockdown() then QR:Print(L["CANNOT_USE_IN_COMBAT"]); return end
+                local activeArt = QR.TravelRequirements:GetActivePhase(zone.mapID)
+                local targetPhase = zone.phases and zone.phases[1]
+                for _, phase in ipairs(zone.phases or {}) do
+                    if phase.artID == activeArt then
+                        targetPhase = phase
+                        break
+                    end
+                end
+                local targetMap = (targetPhase and targetPhase.mapID) or zone.mapID
+                local zx = (targetPhase and targetPhase.x) or 0.5
+                local zy = (targetPhase and targetPhase.y) or 0.5
+                if QR.POIRouting then
+                    QR.POIRouting:RouteToMapPosition(targetMap, zx, zy, nil, nil, labels[4])
+                end
+            end)
+            row.zidormiButton = zidBtn
         end
-        frame:SetScript("OnShow", function() self:Refresh() end)
+
+        frame:HookScript("OnShow", function() self:Refresh() end)
+        local evt = CreateFrame("Frame", nil, frame)
+        evt:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+        evt:SetScript("OnEvent", function()
+            if frame:IsShown() then self:Refresh() end
+        end)
     end
     QR.FitWindowScale(self.frame, QR.db and QR.db.windowScale or 1)
     self:Refresh()
     self.frame:Show()
+end
+
+function Panel:Initialize()
+    -- Frame built lazily on first Show()
 end

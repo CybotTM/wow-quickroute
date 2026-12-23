@@ -1024,6 +1024,10 @@ local function PanelFallsBackTo(follow)
         local ok, pin = pcall(C_Map.HasUserWaypoint)
         if not ok or not Public(pin) or pin then return false end
     end
+    if C_SuperTrack and C_SuperTrack.GetSuperTrackedMapPin then
+        local ok, _, pinID = pcall(C_SuperTrack.GetSuperTrackedMapPin)
+        if not ok or (pinID and Public(pinID) and pinID ~= 0) then return false end
+    end
     local WI = QR.WaypointIntegration
     if WI and WI.HasTomTom and WI.GetTomTomWaypoint then
         local ok, tomtom = pcall(function() return WI:HasTomTom() and WI:GetTomTomWaypoint() end)
@@ -1291,7 +1295,13 @@ function DataCollection:ApplySetting()
     local frame = self.frame
     if not frame then return end
     if IsOn() then
-        for _, event in ipairs(EVENTS) do pcall(frame.RegisterEvent, frame, event) end
+        for _, event in ipairs(EVENTS) do
+            if event:find("^UNIT_SPELLCAST_") and frame.RegisterUnitEvent then
+                pcall(frame.RegisterUnitEvent, frame, event, "player")
+            else
+                pcall(frame.RegisterEvent, frame, event)
+            end
+        end
         frame.sampleElapsed = 0
         frame:SetScript("OnUpdate", OnUpdate)
     else

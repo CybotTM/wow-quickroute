@@ -22,8 +22,10 @@ local function withButtons(body)
         inInstance = cfg.inInstance, instanceType = cfg.instanceType,
         calculate = PC.CalculatePath, async = PC.CalculatePathAsync,
         after = C_Timer.After, routes = QTB.ROUTES_PER_MINUTE, enabled = QTB.enabled,
+        questButtonMode = QR.db and QR.db.questButtonMode,
         graphDirty = PC.graphDirty,
     }
+    if QR.db then QR.db.questButtonMode = "all" end
     cfg.inCombatLockdown = false
     cfg.inInstance, cfg.instanceType = false, "none"
     cfg.questWatches, cfg.questWaypoints, cfg.questTitles = {}, {}, {}
@@ -85,6 +87,7 @@ local function withButtons(body)
     cfg.inInstance, cfg.instanceType = saved.inInstance, saved.instanceType
     PC.CalculatePath, PC.CalculatePathAsync = saved.calculate, saved.async
     PC.graphDirty = saved.graphDirty
+    if QR.db then QR.db.questButtonMode = saved.questButtonMode end
     C_Timer.After = saved.after
     QTB.ROUTES_PER_MINUTE, QTB.enabled = saved.routes, saved.enabled
     QR.WaypointIntegration:ClearQuestCoordCache()

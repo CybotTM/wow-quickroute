@@ -68,6 +68,7 @@ local function snapshot()
         crossings = ZS.unsavedCrossings,
         closeCount = QR.MainFrame and QR.MainFrame.closeCount,
         isShowing = QR.MainFrame and QR.MainFrame.isShowing,
+        trackerShowing = QR.RouteTracker and QR.RouteTracker.isShowing,
         locked = QR.db.destinationLocked,
         lastDestination = QR.db.lastDestination,
         autoDestination = QR.db.autoDestination,
@@ -89,6 +90,9 @@ local function restore(saved)
     ZS.unsavedCaptures, ZS.unsavedCrossings = saved.captures, saved.crossings
     if QR.MainFrame then
         QR.MainFrame.closeCount, QR.MainFrame.isShowing = saved.closeCount, saved.isShowing
+    end
+    if QR.RouteTracker then
+        QR.RouteTracker.isShowing = saved.trackerShowing
     end
     QR.db.destinationLocked, QR.db.autoDestination = saved.locked, saved.autoDestination
     QR.db.lastDestination = saved.lastDestination
@@ -1433,10 +1437,13 @@ local function withWindowClosed(fn)
     QR.UI.RefreshRoute = function() calls.refresh = calls.refresh + 1 end
     -- The debounce runs at once.
     C_Timer.NewTimer = function(_, cb) cb(); return { Cancel = function() end } end
+    local wasTracker = QR.RouteTracker and QR.RouteTracker.isShowing
     if frame then frame:Hide() end
     QR.MainFrame.isShowing = false
+    if QR.RouteTracker then QR.RouteTracker.isShowing = false end
     local ok, err = pcall(fn, WI, calls)
     QR.UI.Show, QR.UI.RefreshRoute = savedShow, savedRefresh
+    if QR.RouteTracker then QR.RouteTracker.isShowing = wasTracker end
     C_Timer.NewTimer = savedTimer
     WI._pendingTriggers = savedPending
     WI:ClearQuestCoordCache()
@@ -2084,9 +2091,11 @@ T:run(prefix .. "player-visible strings of the observations escape their pipes",
     pcall(chunk, "QuickRoute", QR)
     MockWoW.config.locale = savedLocale
     local source = io.open(scriptDir .. "../QuickRoute/QuickRoute.lua"):read("*a")
-    local line = source:match('print%("  /qrdata[^\n]*')
-    t:assertNotNil(line, "the help line exists")
-    t:assertNil(line and line:gsub("||", ""):find("|", 1, true), "the /qrdata help line has no single pipe: " .. tostring(line))
+    local line = source:match('QR:Print%("  /qr ah[^\n]*')
+    t:assertNotNil(line, "the /qrhelp command line exists")
+    t:assertNil(line and line:gsub("||", ""):find("|", 1, true), "the /qr help line has no single pipe: " .. tostring(line))
+    local dataHelp = io.open(scriptDir .. "../QuickRoute/Modules/DataCollection.lua"):read("*a"):match("DATA_COLLECTION[^\n]*")
+    t:assertNotNil(dataHelp, "DataCollection help/output localization key exists")
 end)
 
 -------------------------------------------------------------------------------
