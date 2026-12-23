@@ -62,9 +62,13 @@ The distribution listing text lives in [docs/CURSEFORGE-LISTING.md](docs/CURSEFO
 
 Current addon controls rendered with an explicit simulated character:
 
-| Route Panel | Teleport Panel | Quick Teleports |
-|:-----------:|:--------------:|:---------------:|
-| ![Route](screenshots/route-panel.webp) | ![Teleports](screenshots/teleport-panel.webp) | ![Quick Teleports](screenshots/destination-search.webp) |
+| Route Drawer | Teleport Atlas | Wayfinder |
+|:------------:|:--------------:|:---------:|
+| ![Route Drawer](screenshots/route-panel.webp) | ![Teleport Atlas](screenshots/teleport-panel.webp) | ![Wayfinder](screenshots/destination-search.webp) |
+
+| Live Travel Strip | World Map Flyout |
+|:-----------------:|:----------------:|
+| ![Live Travel Strip](screenshots/route-tracker.webp) | ![World Map Flyout](screenshots/world-map-flyout.webp) |
 
 ![Route with Quest Tracker](screenshots/quest-teleport.webp)
 

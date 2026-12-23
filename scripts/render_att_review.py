@@ -35,13 +35,13 @@ UNOBTAINABLE = """
         QR.TeleportPanel.CollectAllTeleports = function() return {removed,ordinary,owned} end
         QR.db.windowScale = 1.5
         QR.db.availabilityFilter = "all"
+        QR.db.atlasFilter = "all"
         QR.TeleportPanel.availabilityFilter = "all"
 """
 
 FLAT = UNOBTAINABLE + """
-        QR.db.groupByDestination = false
-        QR.TeleportPanel.groupByDestination = false
-        QR.MainFrame:Show("teleports")
+        QR.TeleportPanel:SetView("journal")
+        QR.TeleportPanel:Show()
         QR_DOC.Reposition()
         for _, row in ipairs(QR.TeleportPanel.teleportRows) do
             if row.entry.id == 393222 then
@@ -56,9 +56,8 @@ FLAT = UNOBTAINABLE + """
 """
 
 GRID = UNOBTAINABLE + """
-        QR.db.groupByDestination = true
-        QR.TeleportPanel.groupByDestination = true
-        QR.MainFrame:Show("teleports")
+        QR.TeleportPanel:SetView("tiles")
+        QR.TeleportPanel:Show()
         QR_DOC.Reposition()
 """
 
@@ -121,9 +120,10 @@ SEARCH = VILO_SOURCE + """
             return itemInfo and itemInfo(query)
         end
         QR.db.windowScale=1.5
+        QR.db.routeViewMode="window"
         QR.MainFrame:Show("route")
         local search=QR.DestinationSearch
-        search:ShowDropdown(search.searchBox)
+        search:ShowDropdown(nil)
 """
 
 

@@ -770,7 +770,7 @@ function UI:CreateGroupHeader(group, yOffset)
         header = CreateFrame("Frame", nil, nil)
         header.background = header:CreateTexture(nil, "BACKGROUND")
         header.background:SetAllPoints(header)
-        header.background:SetColorTexture(0.22, 0.17, 0.11, 0.25)
+        header.background:SetColorTexture(0.22, 0.17, 0.11, 0.15)
         header.label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         header.label:SetPoint("LEFT", header, "LEFT", 8, 0)
         header.label:SetPoint("RIGHT", header, "RIGHT", -8, 0)
@@ -784,7 +784,7 @@ function UI:CreateGroupHeader(group, yOffset)
     local count = group.last - group.first + 1
     local parts = { string_format(L["ROUTE_PANEL_STEPS"], count) }
     if group.time > 0 then table_insert(parts, QR.CooldownTracker:FormatTime(group.time)) end
-    header.label:SetText(INK_CURRENT .. group.name .. "|r" .. INK_SECONDARY .. "  ·  " .. table_concat(parts, "  ·  ") .. "|r")
+    header.label:SetText(INK_PRIMARY .. group.name .. "|r" .. INK_SECONDARY .. "  ·  " .. table_concat(parts, "  ·  ") .. "|r")
     header.group = group
     header:Show()
     table_insert(self.groupHeaders, header)
@@ -1535,16 +1535,22 @@ function UI:ConfigureStepUseButton(stepFrame, step)
 
     -- Style as icon button: suppress default button chrome
     if not useButton.styled then
-        if useButton.SetNormalTexture then
-            useButton:SetNormalTexture("")
+        if useButton.ClearNormalTexture then useButton:ClearNormalTexture() end
+        local nt = useButton.GetNormalTexture and useButton:GetNormalTexture()
+        if nt then
+            if nt.SetTexture then nt:SetTexture(nil) end
+            if nt.Hide then nt:Hide() end
         end
         if useButton.SetHighlightTexture then
             useButton:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
             local ht = useButton.GetHighlightTexture and useButton:GetHighlightTexture()
             if ht and ht.SetVertexColor then ht:SetVertexColor(1, 1, 1, 0.15) end
         end
-        if useButton.SetPushedTexture then
-            useButton:SetPushedTexture("")
+        if useButton.ClearPushedTexture then useButton:ClearPushedTexture() end
+        local pt = useButton.GetPushedTexture and useButton:GetPushedTexture()
+        if pt then
+            if pt.SetTexture then pt:SetTexture(nil) end
+            if pt.Hide then pt:Hide() end
         end
         useButton.styled = true
     end
@@ -1715,20 +1721,16 @@ function UI:CreateStepLabel(index, step, yOffset, status, isFirst, isLast)
     end
     label1:ClearAllPoints()
     local textLeft = STEP_TEXT_LEFT
-    -- When useButton is present, leave room for both buttons (use + nav)
-    -- The label's right edge is anchored to navButton's LEFT, so the offset is
-    -- the distance from there to the leftmost control the row shows. The reject
-    -- button sits at a fixed slot whether or not the Use slot is filled, so
-    -- reserving per shown control left it drawn over the step text on every row
-    -- without a Use button.
-    local textRightOffset = -4
+    -- Reserve pixels from the step frame's right edge so wrapped multi-line
+    -- text stays strictly left of Nav (-3), Use (slot 2), and Reject (slot 3).
+    local rightReserve = STEP_ICON_SIZE + 10
     if stepFrame.rejectButton and stepFrame.rejectButton:IsShown() then
-        textRightOffset = -(2 * STEP_ICON_SIZE + 12)
+        rightReserve = 3 * STEP_ICON_SIZE + 16
     elseif useButton then
-        textRightOffset = -(STEP_ICON_SIZE + 10)
+        rightReserve = 2 * STEP_ICON_SIZE + 14
     end
     label1:SetPoint("TOPLEFT", stepFrame, "TOPLEFT", textLeft, -6)
-    label1:SetPoint("RIGHT", navButton, "LEFT", textRightOffset, 0)
+    label1:SetPoint("TOPRIGHT", stepFrame, "TOPRIGHT", -rightReserve, -6)
     label1:SetWordWrap(true)
     label1:SetTextColor(0.23, 0.13, 0.04, 1)
 
@@ -1755,7 +1757,7 @@ function UI:CreateStepLabel(index, step, yOffset, status, isFirst, isLast)
     end
     label2:ClearAllPoints()
     label2:SetPoint("TOPLEFT", label1, "BOTTOMLEFT", 0, -2)
-    label2:SetPoint("RIGHT", navButton, "LEFT", textRightOffset, 0)
+    label2:SetPoint("TOPRIGHT", label1, "BOTTOMRIGHT", 0, -2)
     label2:SetWordWrap(true)
     label2:SetTextColor(0.28, 0.17, 0.07, 1)
 

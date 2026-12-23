@@ -343,9 +343,24 @@ function SecureButtons:ReleaseButton(btn)
     end
     btn:SetAlpha(1.0)
     btn:SetScale(1)
-    btn:SetNormalTexture("")
-    btn:SetHighlightTexture("")
-    btn:SetPushedTexture("")
+    if btn.ClearNormalTexture then btn:ClearNormalTexture() end
+    local nt = btn.GetNormalTexture and btn:GetNormalTexture()
+    if nt then
+        if nt.SetTexture then nt:SetTexture(nil) end
+        if nt.Hide then nt:Hide() end
+    end
+    if btn.ClearPushedTexture then btn:ClearPushedTexture() end
+    local pt = btn.GetPushedTexture and btn:GetPushedTexture()
+    if pt then
+        if pt.SetTexture then pt:SetTexture(nil) end
+        if pt.Hide then pt:Hide() end
+    end
+    if btn.ClearHighlightTexture then btn:ClearHighlightTexture() end
+    local ht = btn.GetHighlightTexture and btn:GetHighlightTexture()
+    if ht then
+        if ht.SetTexture then ht:SetTexture(nil) end
+        if ht.Hide then ht:Hide() end
+    end
     btn.styled = false
 end
 

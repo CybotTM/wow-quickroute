@@ -19,23 +19,30 @@ HELPERS = r'''
         QR_DOC.HideOverlapping({"PlayerFrame", "TargetFrame", "ObjectiveTrackerFrame", "GameMenuFrame"})
         QR.db.windowScale = 1.1
         QR.db.autoWaypoint = false
+        QR.db.routeViewMode = "window"
         local position = {mapID=84,x=.4965,y=.8725}
         C_Map.GetBestMapForUnit = function(unit) if unit == "player" then return position.mapID end end
         C_Map.GetPlayerMapPosition = function(mapID, unit)
             if unit == "player" and mapID == position.mapID then return CreateVector2D(position.x,position.y) end
         end
         local function click(frame, text, rowY)
-            for _, button in ipairs({frame:GetChildren()}) do
-                if button.GetText and button:GetText() == text then
-                    local _,_,_,_,y=button:GetPoint(1)
-                    if not rowY or y == rowY then
-                        local handler=button:GetScript("OnClick")
-                        assert(handler,"Expected actual button callback for "..text)
-                        handler(button,"LeftButton")
-                        return button
+            local function search(node)
+                for _, child in ipairs({node:GetChildren()}) do
+                    if child.GetText and child:GetText() == text then
+                        local _,_,_,_,y=child:GetPoint(1)
+                        if not rowY or y == rowY then
+                            local handler=child:GetScript("OnClick")
+                            assert(handler,"Expected actual button callback for "..text)
+                            handler(child,"LeftButton")
+                            return child
+                        end
                     end
+                    local found = search(child)
+                    if found then return found end
                 end
             end
+            local button = search(frame)
+            if button then return button end
             error("Actual control missing: "..text)
         end
         local function settle(action)
@@ -45,10 +52,15 @@ HELPERS = r'''
             end
             local ok,err=pcall(function()
                 action()
-                for _=1,200 do
+                for _=1,500 do
                     local callback=table.remove(pending,1)
-                    if not callback then return end
-                    callback()
+                    if callback then
+                        callback()
+                    elseif QR.PathCalculator and QR.PathCalculator.asyncRunning then
+                        QR.PathCalculator:ResumeAsync()
+                    else
+                        return
+                    end
                 end
                 error("Feature scene exceeded its callback budget")
             end)
@@ -62,6 +74,7 @@ HELPERS = r'''
             error("Verified service point missing")
         end
         local function sideBySide(other)
+            if not QR.MainFrame.isShowing then QR.MainFrame:Show("route") end
             local main=QR.MainFrame.frame
             main:ClearAllPoints()
             main:SetPoint("TOPLEFT",UIParent,"TOPLEFT",16,-80)
@@ -104,6 +117,7 @@ TRIP = HELPERS + r'''
         assert(trip.statusLabel:GetText():find("2",1,true),"Trip progress must be visible")
         assert(trip.itinerary:GetText():find("> ",1,true),"The active stop must be marked")
         assert(QR.UI.frame.timeLabel:GetText()~="","The computed leg estimate must be visible")
+        trip:Show()
         sideBySide(trip.frame)
 '''
 
@@ -134,7 +148,10 @@ def phase_view(present):
         local _,_,_,_,rowY=panel.rows[uldumIndex].auto:GetPoint(1)
 ''' + f'        click(panel.frame,QR.L["{choice}"],rowY)\n' + r'''
         local target=QR.TravelPhaseGroups[249][1]
-        local result=QR.POIRouting:RouteToMapPosition(target.mapID,target.x,target.y)
+        settle(function()
+            QR.POIRouting:RouteToMapPosition(target.mapID,target.x,target.y)
+        end)
+        local result=QR.UI.displayedResult
         assert(result and result.steps and #result.steps>0,"Expected a computed route into classic Uldum")
         -- A descriptive destination label distinguishes the old map in the
         -- real route header; the calculated route and times remain untouched.
