@@ -231,16 +231,16 @@ T:run("Layout: label spans from LEFT to navButton with margins", function(t)
     local label = stepFrame.label
     t:assertNotNil(label, "label exists")
 
-    -- label should have 2 anchor points (TOPLEFT and RIGHT)
-    t:assertEqual(2, #label._points, "label has 2 anchors (TOPLEFT + RIGHT)")
+    -- label should have 2 anchor points (TOPLEFT and TOPRIGHT)
+    t:assertEqual(2, #label._points, "label has 2 anchors (TOPLEFT + TOPRIGHT)")
 
     -- First anchor: TOPLEFT of stepFrame (offset for icon)
     local leftAnchor = label._points[1]
     t:assertEqual("TOPLEFT", leftAnchor[1], "first anchor is TOPLEFT")
 
-    -- Second anchor: RIGHT of navButton - 5
+    -- Second anchor: TOPRIGHT of stepFrame with fixed right reserve
     local rightAnchor = label._points[2]
-    t:assertEqual("RIGHT", rightAnchor[1], "second anchor is RIGHT")
+    t:assertEqual("TOPRIGHT", rightAnchor[1], "second anchor is TOPRIGHT")
 
     -- Compute actual label width via layout engine
     local stepBounds = MockWoW:ComputeFrameBounds(stepFrame)

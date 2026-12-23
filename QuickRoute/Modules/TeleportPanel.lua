@@ -2394,6 +2394,18 @@ function TeleportPanel:ConfigureGridIcon(iconFrame, entry)
 
                 if iconBtn.iconTexture then iconBtn.iconTexture:Hide() end
                 if iconBtn.border then iconBtn.border:Hide() end
+                if iconBtn.ClearNormalTexture then iconBtn:ClearNormalTexture() end
+                local nt = iconBtn.GetNormalTexture and iconBtn:GetNormalTexture()
+                if nt then
+                    if nt.SetTexture then nt:SetTexture(nil) end
+                    if nt.Hide then nt:Hide() end
+                end
+                if iconBtn.ClearPushedTexture then iconBtn:ClearPushedTexture() end
+                local pt = iconBtn.GetPushedTexture and iconBtn:GetPushedTexture()
+                if pt then
+                    if pt.SetTexture then pt:SetTexture(nil) end
+                    if pt.Hide then pt:Hide() end
+                end
                 iconBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
                 iconBtn:SetAlpha(1)
 

@@ -18,6 +18,7 @@ SETUP = r'''
         QR_DOC.HideOverlapping({"PlayerFrame", "TargetFrame", "PartyFrame", "CompactRaidFrameManager", "GameMenuFrame"})
         QR.db.windowScale = 1.3
         QR.db.autoWaypoint = false
+        QR.db.routeViewMode = "window"
         local position = {mapID=84,x=.4965,y=.8725}
         C_Map.GetBestMapForUnit = function(unit)
             if unit == "player" then return position.mapID end
@@ -34,10 +35,15 @@ SETUP = r'''
             end
             local ok, err = pcall(function()
                 action()
-                for _=1,100 do
+                for _=1,500 do
                     local callback = table.remove(pending,1)
-                    if not callback then return end
-                    callback()
+                    if callback then
+                        callback()
+                    elseif QR.PathCalculator and QR.PathCalculator.asyncRunning then
+                        QR.PathCalculator:ResumeAsync()
+                    else
+                        return
+                    end
                 end
                 error("Gallery scene exceeded its callback budget")
             end)
@@ -101,14 +107,25 @@ QUEST = SETUP + r'''
             "Simulator quest must expose its actual C_QuestLog waypoint")
         local title = C_QuestLog.GetTitleForQuestID(questID)
         assert(title and title ~= "", "Simulator quest must have its seeded title")
+        QR.db.questButtonMode = "all"
+        ObjectiveTrackerFrame:Show()
+        if QuestObjectiveTracker and ObjectiveTrackerFrame.AddModule then
+            pcall(ObjectiveTrackerFrame.AddModule, ObjectiveTrackerFrame, QuestObjectiveTracker)
+            if QuestObjectiveTracker.MarkDirty then QuestObjectiveTracker:MarkDirty() end
+            if ObjectiveTrackerFrame.Update then pcall(ObjectiveTrackerFrame.Update, ObjectiveTrackerFrame) end
+            if QuestObjectiveTracker.Update then pcall(QuestObjectiveTracker.Update, QuestObjectiveTracker) end
+        end
         settle(function()
             QR.DestinationSearch:SelectResult({questID=questID,name=title})
             QR.QuestTeleportButtons:RefreshButtons()
         end)
         local main = QR.MainFrame.frame
+        QR.MainFrame:Show("route")
         main:ClearAllPoints()
         main:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 36, -110)
-        ObjectiveTrackerFrame:Show()
+        settle(function()
+            QR.QuestTeleportButtons:RefreshButtons()
+        end)
         QR.QuestTeleportButtons:OnUpdate(1)
         local button = QR.QuestTeleportButtons.activeButtons[questID]
         assert(button and button:IsShown(), "Quest example must show its computed teleport recommendation")

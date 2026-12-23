@@ -19,6 +19,8 @@ VIEWS = {
     "settings": ("SettingsPanel", 'SlashCmdList["QR"]("settings")', 1600, 1000),
     "teleports-small": ("", """
         QR.db.availabilityFilter = "all"
+        QR.db.atlasFilter = "all"
+        QR.db.atlasView = "tiles"
         QR.db.windowScale = 1.5
         QR.TeleportPanel:SetView("tiles")
         QR.TeleportPanel.availabilityFilter = "all"
@@ -94,7 +96,13 @@ for scene, action in {
         })
     """,
     "overlap-settings": 'SlashCmdList["QR"]("settings")',
-    "overlap-menu": "QRTeleportFilterDropdown:OpenMenu()",
+    "overlap-menu": """
+        QR.db.routeViewMode = "window"
+        QR.MainFrame:Show("route")
+        if QR.UI and QR.UI.frame and QR.UI.frame.moreMenu then
+            QR.UI.frame.moreMenu:Show()
+        end
+    """,
 }.items():
     VIEWS[scene] = ("", VIEWS["teleports-small"][1] + action, 1366, 768)
 
@@ -128,6 +136,7 @@ def main():
     env = os.environ.copy()
     env["WOW_INSTALL_PATH"] = str(args.wow_install.resolve())
     env["WOW_SIM_ADDONS_PATH"] = str(addon_root)
+    env.setdefault("WOW_SIM_LOAD_OUT_OF_DATE_ADDONS", "1")
 
     seeds = repo / "screenshots/seeds"
     common = (seeds / "common.lua").read_text() + "\n" + (seeds / "graph.lua").read_text()
@@ -172,6 +181,7 @@ end)
         image.with_suffix(".provenance.txt").unlink(missing_ok=True)
         command = [
             str(sim / "target/release/wow-sim"), "--no-saved-vars",
+            "--addons-path", str(addon_root),
             "--exec-lua", "@" + str(seed), "screenshot", "--output", str(image),
             "--width", str(width), "--height", str(height),
             "--dump-tree", frame or "QuickRouteMainFrame",

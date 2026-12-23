@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [1.24.1] - 2026-12-23
+
+### Fixed
+- Clear `NormalTexture`, `PushedTexture`, and `HighlightTexture` instead of setting `""` on pooled secure overlay buttons (`SecureButtons.lua`, `TeleportPanel.lua`, `UI.lua`) so owned Teleport Atlas icons are no longer occluded by an empty-path fallback texture in simulated/fallback rendering.
+- Increase Route Drawer continent header contrast on parchment (`INK_PRIMARY` over a lighter tint) and anchor step text with `TOPLEFT`/`TOPRIGHT` against a fixed right reserve so wrapped subtitles no longer clip before row action buttons.
+- Fix German localization umlaut (`DEST_SEARCH_CITIES`: `Staedte` → `Städte`).
+
+### Changed
+- Refreshed gallery, player, feature, and ATT review screenshots for the v4 UI (`1.24.1`) and updated `screenshots/render-provenance.txt` and `README.md`.
+
 ## [1.24.0] - 2026-12-23
 
 ### Added

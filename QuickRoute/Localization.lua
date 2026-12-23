@@ -1034,7 +1034,7 @@ if GetLocale() == "deDE" then
     -- Destination Search
     L["DEST_SEARCH_PLACEHOLDER"] = "Ziele suchen..."
     L["DEST_SEARCH_ACTIVE_WAYPOINT"] = "Aktiver Wegpunkt"
-    L["DEST_SEARCH_CITIES"] = "Staedte"
+    L["DEST_SEARCH_CITIES"] = "Städte"
     L["DEST_SEARCH_DUNGEONS"] = "Dungeons & Schlachtzuege"
     L["DEST_SEARCH_NO_RESULTS"] = "Keine passenden Ziele"
     L["DEST_SEARCH_ROUTE_TO_TT"] = "Klicken um Route zu berechnen"
