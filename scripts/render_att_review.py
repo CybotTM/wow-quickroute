@@ -11,7 +11,16 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-UNOBTAINABLE = """
+HIDE_HUD = """
+        QR_DOC.HideOverlapping({
+            "PlayerFrame", "TargetFrame", "PartyFrame", "CompactRaidFrameManager",
+            "GameMenuFrame", "ObjectiveTrackerFrame", "PlayerCastingBarFrame",
+            "PaladinPowerBarFrame", "ClassNameplateBarPaladinFrame",
+            "PlayerFrameBottomManagedFramesContainer", "PetFrame", "TotemFrame",
+        })
+"""
+
+UNOBTAINABLE = HIDE_HUD + """
         AllTheThings = {
             PhaseConstants = { NEVER_IMPLEMENTED=1, REMOVED_FROM_GAME=2 },
             SearchForField = function(field, id)
@@ -33,7 +42,7 @@ UNOBTAINABLE = """
         assert(ordinary and owned, "Expected comparison entries")
         assert(QR.TeleportPanel:IsAcquisitionUnavailable(removed), "Removed-source fixture was not classified")
         QR.TeleportPanel.CollectAllTeleports = function() return {removed,ordinary,owned} end
-        QR.db.windowScale = 1.5
+        QR.db.windowScale = 1.3
         QR.db.availabilityFilter = "all"
         QR.db.atlasFilter = "all"
         QR.TeleportPanel.availabilityFilter = "all"
@@ -42,6 +51,11 @@ UNOBTAINABLE = """
 FLAT = UNOBTAINABLE + """
         QR.TeleportPanel:SetView("journal")
         QR.TeleportPanel:Show()
+        if QR.TeleportPanel.atlasFrame then
+            QR.TeleportPanel.atlasFrame:ClearAllPoints()
+            QR.TeleportPanel.atlasFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        end
+        QR_DOC.HideBlizzardHUD({QR.TeleportPanel.atlasFrame})
         QR_DOC.Reposition()
         for _, row in ipairs(QR.TeleportPanel.teleportRows) do
             if row.entry.id == 393222 then
@@ -58,11 +72,18 @@ FLAT = UNOBTAINABLE + """
 GRID = UNOBTAINABLE + """
         QR.TeleportPanel:SetView("tiles")
         QR.TeleportPanel:Show()
+        if QR.TeleportPanel.atlasFrame then
+            QR.TeleportPanel.atlasFrame:ClearAllPoints()
+            QR.TeleportPanel.atlasFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        end
+        QR_DOC.HideBlizzardHUD({QR.TeleportPanel.atlasFrame})
         QR_DOC.Reposition()
 """
 
 UNOBTAINABLE_HELP = FLAT + """
         QR.TeleportPanel:ShowAcquisitionHelp(removed)
+        QR_DOC.HideBlizzardHUD({QR.TeleportPanel.atlasFrame, QR.TeleportPanel.acquisitionFrame})
+        QR_DOC.Reposition()
 """
 
 # ATT's actual item/vendor relationship and percentage coordinates. Purchase
@@ -88,7 +109,7 @@ VILO_SOURCE = """
         }
 """
 
-VILO_HELP = VILO_SOURCE + """
+VILO_HELP = HIDE_HUD + VILO_SOURCE + """
         local entry
         for _, value in ipairs(QR.TeleportPanel:CollectAllTeleports()) do
             if value.id==190237 then entry=value;break end
@@ -98,13 +119,19 @@ VILO_HELP = VILO_SOURCE + """
         assert(location and location.npcID==182257,"Expected validated Vilo source")
         assert(math.abs(location.x-0.348)<0.000001 and math.abs(location.y-0.641)<0.000001,
             "Expected ATT Vilo coordinates")
-        QR.db.windowScale=1.5
+        QR.db.windowScale=1.3
         QR.TeleportPanel:ShowAcquisitionHelp(entry)
+        if QR.TeleportPanel.acquisitionFrame then
+            QR.TeleportPanel.acquisitionFrame:ClearAllPoints()
+            QR.TeleportPanel.acquisitionFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        end
         assert(QR.TeleportPanel.acquisitionFrame.routeButton:IsShown(),
             "Vilo source route button must be visible")
+        QR_DOC.HideBlizzardHUD({QR.TeleportPanel.acquisitionFrame})
+        QR_DOC.Reposition()
 """
 
-SEARCH = VILO_SOURCE + """
+SEARCH = HIDE_HUD + VILO_SOURCE + """
         local cachedName = "Translokationsmatrix der Mittler"
         local cached, itemName, itemInfo = C_Item.IsItemDataCachedByID, C_Item.GetItemNameByID, C_Item.GetItemInfo
         C_Item.IsItemDataCachedByID = function(id)
@@ -119,11 +146,14 @@ SEARCH = VILO_SOURCE + """
             if query==cachedName then return cachedName,"|Hitem:190237::::::::|h["..cachedName.."]|h" end
             return itemInfo and itemInfo(query)
         end
-        QR.db.windowScale=1.5
+        QR.db.windowScale=1.3
         QR.db.routeViewMode="window"
-        QR.MainFrame:Show("route")
         local search=QR.DestinationSearch
         search:ShowDropdown(nil)
+        if search.frame then
+            search.frame:ClearAllPoints()
+            search.frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        end
 """
 
 
@@ -153,6 +183,8 @@ def search_view(query):
         end)
         C_Timer.After=after
         if not ok then error(err) end
+        QR_DOC.HideBlizzardHUD({search.frame})
+        QR_DOC.Reposition()
 """
 
 
@@ -164,12 +196,12 @@ def main():
     spec.loader.exec_module(renderer)
     renderer.__doc__ = __doc__
     renderer.VIEWS = {
-        "unobtainable-list": ("", FLAT, 1366, 768),
-        "unobtainable-grid": ("", GRID, 1366, 768),
-        "unobtainable-help": ("", UNOBTAINABLE_HELP, 1366, 768),
-        "vilo-purchase-help": ("", VILO_HELP, 1366, 768),
-        "att-search-vilo": ("", search_view("Vilo"), 1366, 768),
-        "att-search-item": ("", search_view("Translokationsmatrix der Mittler"), 1366, 768),
+        "unobtainable-list": ("", FLAT, 1366, 768, "1010x672+178+48"),
+        "unobtainable-grid": ("", GRID, 1366, 768, "1010x672+178+48"),
+        "unobtainable-help": ("", UNOBTAINABLE_HELP, 1366, 768, "1010x672+178+48"),
+        "vilo-purchase-help": ("", VILO_HELP, 1366, 768, "594x482+386+143"),
+        "att-search-vilo": ("", search_view("Vilo"), 1366, 768, "594x450+386+158"),
+        "att-search-item": ("", search_view("Translokationsmatrix der Mittler"), 1366, 768, "594x450+386+158"),
     }
     renderer.main()
 

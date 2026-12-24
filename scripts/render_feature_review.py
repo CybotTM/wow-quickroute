@@ -16,7 +16,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 HELPERS = r'''
-        QR_DOC.HideOverlapping({"PlayerFrame", "TargetFrame", "ObjectiveTrackerFrame", "GameMenuFrame"})
+        QR_DOC.HideOverlapping({
+            "PlayerFrame", "TargetFrame", "PartyFrame", "CompactRaidFrameManager",
+            "ObjectiveTrackerFrame", "GameMenuFrame", "PlayerCastingBarFrame",
+            "PaladinPowerBarFrame", "ClassNameplateBarPaladinFrame",
+            "PlayerFrameBottomManagedFramesContainer", "PetFrame", "TotemFrame",
+        })
         QR.db.windowScale = 1.1
         QR.db.autoWaypoint = false
         QR.db.routeViewMode = "window"
@@ -76,12 +81,14 @@ HELPERS = r'''
         local function sideBySide(other)
             if not QR.MainFrame.isShowing then QR.MainFrame:Show("route") end
             local main=QR.MainFrame.frame
+            local s = 1.1
+            main:SetScale(s)
+            other:SetScale(s)
             main:ClearAllPoints()
-            main:SetPoint("TOPLEFT",UIParent,"TOPLEFT",16,-80)
-            main:SetScale(1.1)
+            main:SetPoint("TOPRIGHT", UIParent, "TOP", -10 / s, -70 / s)
             other:ClearAllPoints()
-            other:SetPoint("TOPRIGHT",UIParent,"TOPRIGHT",-16,-80)
-            other:SetScale(1.1)
+            other:SetPoint("TOPLEFT", UIParent, "TOP", 10 / s, -70 / s)
+            QR_DOC.HideBlizzardHUD({main, other})
             QR_DOC.Reposition()
         end
 '''
@@ -181,9 +188,9 @@ def main():
     spec.loader.exec_module(renderer)
     renderer.__doc__ = __doc__
     renderer.VIEWS = {
-        "multi-active": ("", TRIP, 1600, 1000),
-        "phases-present": ("", phase_view(True), 1600, 1000),
-        "phases-past": ("", phase_view(False), 1600, 1000),
+        "multi-active": ("", TRIP, 1600, 1000, "1036x680+282+48"),
+        "phases-present": ("", phase_view(True), 1600, 1000, "1014x786+282+48"),
+        "phases-past": ("", phase_view(False), 1600, 1000, "1014x786+282+48"),
     }
     renderer.main()
 
