@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [1.24.2] - 2026-12-24
+
+### Fixed
+- Set `SetFontObject("ChatFontNormal")` before `SetJustifyH("LEFT")` and `SetJustifyV("TOP")` on the `MultiRoute` waypoint EditBox and in `Chrome.CreateSearchBox`'s fallback path so font-object defaults (`CENTER`/`MIDDLE`) do not reset text alignment (`MultiRoute.lua`, `Utils/Chrome.lua`).
+- Improve parchment legibility and wrapping in `MultiRoute` (frame height `560 -> 576`, dark ink `#1F1912`, wrapped hint/itinerary/status text), `PhasePanel` (full-opacity slate/gold state buttons preserved on `OnLeave`, dark ink hint), and `TeleportPanel` (acquisition window height `310 -> 334`, wider spacing around the Wowhead link box, wrapped dark-ink unknown-source note).
+- Keep Teleport Atlas filter pills synced with programmatic filter state by calling `UpdateAtlasPills(self.frame)` inside `RefreshList()` (`TeleportPanel.lua`).
+- Raise `HERO_HEIGHT` (`76 -> 84`) and compute explicit wrapping width for `panel.nextText` in `LayoutPanelButtons` so multi-line next-action labels wrap without clipping (`UI.lua`).
+- Set left justification, text insets `(22, 18, 2, 2)`, and placeholder anchor offsets unconditionally in `Chrome.CreateSearchBox` so the magnifying glass icon does not overlap text or placeholders.
+- Wrap and size informational rows dynamically in `DestinationSearch` and reset row height, word wrap, tag visibility, and label anchors in `ReleaseAllRows()`.
+
+### Changed
+- Re-rendered all 23 published gallery screenshots at `--quality 95` with tight crops, hidden stray HUD elements on standalone views, and German addon strings (`screenshots/*.webp`, `screenshots/render-provenance.txt`).
+
 ## [1.24.1] - 2026-12-23
 
 ### Fixed
