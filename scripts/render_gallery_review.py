@@ -15,7 +15,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 SETUP = r'''
-        QR_DOC.HideOverlapping({"PlayerFrame", "TargetFrame", "PartyFrame", "CompactRaidFrameManager", "GameMenuFrame"})
+        QR_DOC.HideOverlapping({
+            "PlayerFrame", "TargetFrame", "PartyFrame", "CompactRaidFrameManager",
+            "GameMenuFrame", "PlayerCastingBarFrame", "PaladinPowerBarFrame",
+            "ClassNameplateBarPaladinFrame", "PlayerFrameBottomManagedFramesContainer",
+            "PetFrame", "TotemFrame",
+        })
         QR.db.windowScale = 1.3
         QR.db.autoWaypoint = false
         QR.db.routeViewMode = "window"
@@ -61,6 +66,13 @@ ROUTE = SETUP + r'''
         settle(function() QR.DestinationSearch:SelectResult(entrance) end)
         assert(#QR.UI.stepLabels > 1, "Aberrus example must show the computed travel steps")
         QR.MainFrame:Show("route")
+        QR.MainFrame.frame:ClearAllPoints()
+        QR.MainFrame.frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+'''
+
+ROUTE_STANDALONE = ROUTE + r'''
+        QR_DOC.HideBlizzardHUD({QR.MainFrame.frame})
+        QR_DOC.Reposition()
 '''
 
 TRACKER = ROUTE + r'''
@@ -68,15 +80,21 @@ TRACKER = ROUTE + r'''
         assert(QR.RouteTracker.isShowing and not QR.MainFrame.isShowing,
             "Compact must close the window and open the tracker")
         local tracker = QR.RouteTracker.frame
-        tracker:SetScale(1.4)
+        tracker:SetScale(1.3)
         tracker:ClearAllPoints()
-        tracker:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40, -190)
+        tracker:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -36 / 1.3, -242 / 1.3)
         QR_DOC.Reposition()
 '''
 
 WAYFINDER = SETUP + r'''
         QR.DestinationSearch:Show()
         assert(QR.DestinationSearch.isShowing, "The Wayfinder spotlight must be open")
+        if QR.DestinationSearch.frame then
+            QR.DestinationSearch.frame:ClearAllPoints()
+            QR.DestinationSearch.frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        end
+        QR_DOC.HideBlizzardHUD({QR.DestinationSearch.frame})
+        QR_DOC.Reposition()
 '''
 
 TELEPORTS = SETUP + r'''
@@ -86,6 +104,9 @@ TELEPORTS = SETUP + r'''
         QR.TeleportPanel:SetView("tiles")
         QR.TeleportPanel:Show()
         assert(QR.TeleportPanel.atlasFrame:IsShown(), "Teleport Atlas must be visible")
+        QR.TeleportPanel.atlasFrame:ClearAllPoints()
+        QR.TeleportPanel.atlasFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        QR_DOC.HideBlizzardHUD({QR.TeleportPanel.atlasFrame})
         QR_DOC.Reposition()
 '''
 
@@ -93,6 +114,11 @@ QUICK = SETUP + r'''
         QR_DOC.HideOverlapping({"ObjectiveTrackerFrame", "MinimapCluster"})
         QR.TeleportPanel:SetView("journal")
         QR.TeleportPanel:Show()
+        if QR.TeleportPanel.atlasFrame then
+            QR.TeleportPanel.atlasFrame:ClearAllPoints()
+            QR.TeleportPanel.atlasFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        end
+        QR_DOC.HideBlizzardHUD({QR.TeleportPanel.atlasFrame})
         QR_DOC.Reposition()
 '''
 
@@ -121,8 +147,9 @@ QUEST = SETUP + r'''
         end)
         local main = QR.MainFrame.frame
         QR.MainFrame:Show("route")
+        main:SetScale(1.15)
         main:ClearAllPoints()
-        main:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 36, -110)
+        main:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -310 / 1.15, -70 / 1.15)
         settle(function()
             QR.QuestTeleportButtons:RefreshButtons()
         end)
@@ -142,12 +169,12 @@ def main():
     spec.loader.exec_module(renderer)
     renderer.__doc__ = __doc__
     renderer.VIEWS = {
-        "gallery-route": ("", ROUTE, 1600, 1000),
-        "gallery-tracker": ("", TRACKER, 1600, 1000),
-        "gallery-wayfinder": ("", WAYFINDER, 1600, 1000),
-        "gallery-teleports": ("", TELEPORTS, 1600, 1000),
-        "gallery-quick": ("", QUICK, 1366, 768),
-        "gallery-quest": ("", QUEST, 1600, 1000),
+        "gallery-route": ("", ROUTE_STANDALONE, 1600, 1000, "594x672+503+164"),
+        "gallery-tracker": ("", TRACKER, 1600, 1000, "560x450+1040+0"),
+        "gallery-wayfinder": ("", WAYFINDER, 1600, 1000, "594x616+503+192"),
+        "gallery-teleports": ("", TELEPORTS, 1600, 1000, "1010x672+295+164"),
+        "gallery-quick": ("", QUICK, 1366, 768, "1010x672+178+48"),
+        "gallery-quest": ("", QUEST, 1600, 1000, "840x670+760+0"),
     }
     renderer.main()
 

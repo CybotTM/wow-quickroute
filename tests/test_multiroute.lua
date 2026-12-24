@@ -770,3 +770,48 @@ T:run("MultiRoute: a large line-feed paste is read in one scan", function(t)
     t:assertTrue(lfCost < crlfCost * 4 + 5,
         "a line-feed paste costs about what a CRLF paste costs: " .. lfCost .. " vs " .. crlfCost)
 end)
+
+T:run("MultiRoute: EditBox keeps LEFT/TOP justification after SetFontObject", function(t)
+    local mr = QR.MultiRoute
+    local savedCombat = _G.InCombatLockdown
+    local savedCreateFrame = _G.CreateFrame
+    local saved = {}
+    local fields = {
+        "frame", "editBox", "itinerary", "itineraryBody",
+        "commaDecimalButton", "commaPairButton", "withdrawCommaChoice",
+        "pendingCommaChoice", "startButton", "clearButton", "statusLabel",
+    }
+    for _, key in ipairs(fields) do
+        saved[key] = mr[key]
+        mr[key] = nil
+    end
+
+    local justifyH, justifyV
+    local ok, err = pcall(function()
+        _G.InCombatLockdown = function() return false end
+        _G.CreateFrame = function(frameType, ...)
+            local frame = savedCreateFrame(frameType, ...)
+            if frameType == "EditBox" and not justifyH then
+                frame.SetFontObject = function()
+                    justifyH = "CENTER"
+                    justifyV = "MIDDLE"
+                end
+                frame.SetJustifyH = function(_, value) justifyH = value end
+                frame.SetJustifyV = function(_, value) justifyV = value end
+            end
+            return frame
+        end
+        mr:Show()
+        if mr.frame then mr.frame:Hide() end
+    end)
+
+    _G.InCombatLockdown = savedCombat
+    _G.CreateFrame = savedCreateFrame
+    for _, key in ipairs(fields) do
+        mr[key] = saved[key]
+    end
+
+    t:assertTrue(ok, "recreating MultiRoute window succeeds: " .. tostring(err))
+    t:assertEqual("LEFT", justifyH, "EditBox horizontal justification stays LEFT after SetFontObject")
+    t:assertEqual("TOP", justifyV, "EditBox vertical justification stays TOP after SetFontObject")
+end)

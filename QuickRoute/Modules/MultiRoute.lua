@@ -784,14 +784,14 @@ function MR:UpdateStatus()
     elseif self.planMethod == "live-next" and not self.busy then
         message = message .. "\n" .. QR.L["MULTI_LIVE_FALLBACK"]
     end
-    if self.statusLabel then self.statusLabel:SetText(message) end
+    if self.statusLabel then self.statusLabel:SetText("|cFF1F1912" .. message .. "|r") end
     if self.itinerary then
         local lines = {}
         for i, stop in ipairs(self.stops) do
             local marker = self.currentIndex == i and "> " or ""
             lines[i] = format("%s%d. %s", marker, self.completed + i, title(stop))
         end
-        self.itinerary:SetText(#lines > 0 and concat(lines, "\n\n") or QR.L["MULTI_EMPTY"])
+        self.itinerary:SetText("|cFF1F1912" .. (#lines > 0 and concat(lines, "\n\n") or QR.L["MULTI_EMPTY"]) .. "|r")
         local height = math.max(214, self.itinerary:GetStringHeight() + 12)
         self.itinerary:SetHeight(height)
         self.itineraryBody:SetHeight(height)
@@ -808,35 +808,37 @@ function MR:Show()
                 name = "QuickRouteMultiRouteFrame",
                 title = L["MULTI_TITLE"],
                 width = 440,
-                height = 560,
+                height = 576,
                 saveKey = "multiRoute",
                 frameStrata = "HIGH",
             })
         else
-            frame = QR.CreateStandardWindow({ name = "QuickRouteMultiRouteFrame", title = L["MULTI_TITLE"], width = 440, height = 560 })
+            frame = QR.CreateStandardWindow({ name = "QuickRouteMultiRouteFrame", title = L["MULTI_TITLE"], width = 440, height = 576 })
         end
         self.frame = frame
         local host = frame.Content or frame
         local PARCH_INK = "|cFF1F1912"
-        local PARCH_SUB = "|cFF5C4D3B"
         local hint = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         hint:SetPoint("TOPLEFT", 6, -4)
         hint:SetWidth(402)
         hint:SetJustifyH("LEFT")
-        hint:SetText(PARCH_SUB .. L["MULTI_HINT"] .. "|r")
+        hint:SetWordWrap(true)
+        hint:SetTextColor(0.12, 0.10, 0.07, 1)
+        hint:SetText(PARCH_INK .. L["MULTI_HINT"] .. "|r")
         local inputSurface = host:CreateTexture(nil, "BACKGROUND")
-        inputSurface:SetPoint("TOPLEFT", 4, -44)
+        inputSurface:SetPoint("TOPLEFT", 4, -58)
         inputSurface:SetSize(404, 120)
         inputSurface:SetColorTexture(0.08, 0.07, 0.06, 0.88)
         local scroll = CreateFrame("ScrollFrame", "QuickRouteMultiRouteScroll", host, "UIPanelScrollFrameTemplate")
-        scroll:SetPoint("TOPLEFT", 8, -50)
+        scroll:SetPoint("TOPLEFT", 8, -64)
         scroll:SetSize(382, 108)
         local edit = CreateFrame("EditBox", nil, scroll)
         edit:SetMultiLine(true)
-        if edit.SetJustifyV then edit:SetJustifyV("TOP") end
-        if edit.SetTextInsets then edit:SetTextInsets(6, 6, 6, 6) end
         edit:SetAutoFocus(false)
         edit:SetFontObject("ChatFontNormal")
+        if edit.SetJustifyV then edit:SetJustifyV("TOP") end
+        if edit.SetJustifyH then edit:SetJustifyH("LEFT") end
+        if edit.SetTextInsets then edit:SetTextInsets(6, 6, 6, 6) end
         edit:SetWidth(374)
         edit:SetHeight(108)
         edit:SetMaxLetters(8192)
@@ -853,7 +855,7 @@ function MR:Show()
             edit:SetText(concat(lines, "\n"))
         end
         local mode = QR.CreateModernCheckbox(host, 20)
-        mode:SetPoint("TOPLEFT", 6, -172)
+        mode:SetPoint("TOPLEFT", 6, -186)
         mode:SetChecked(self.fastestNext ~= false)
         local label = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         label:SetPoint("LEFT", mode, "RIGHT", 8, 0)
@@ -861,18 +863,19 @@ function MR:Show()
         label:SetJustifyH("LEFT")
         label:SetText(PARCH_INK .. L["MULTI_FASTEST_NEXT"] .. "|r")
         local itineraryTitle = host:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        itineraryTitle:SetPoint("TOPLEFT", 6, -206)
+        itineraryTitle:SetPoint("TOPLEFT", 6, -220)
         itineraryTitle:SetText(PARCH_INK .. L["MULTI_ITINERARY"] .. "|r")
         local itineraryScroll = CreateFrame("ScrollFrame", "QuickRouteMultiItinerary", host, "UIPanelScrollFrameTemplate")
-        itineraryScroll:SetPoint("TOPLEFT", 6, -226)
-        itineraryScroll:SetSize(382, 166)
+        itineraryScroll:SetPoint("TOPLEFT", 6, -240)
+        itineraryScroll:SetSize(382, 158)
         local itineraryBody = CreateFrame("Frame", nil, itineraryScroll)
-        itineraryBody:SetSize(374, 166)
+        itineraryBody:SetSize(374, 158)
         local itinerary = itineraryBody:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         itinerary:SetPoint("TOPLEFT")
         itinerary:SetWidth(374)
         itinerary:SetJustifyH("LEFT")
         itinerary:SetJustifyV("TOP")
+        itinerary:SetTextColor(0.12, 0.10, 0.07, 1)
         itineraryScroll:SetScrollChild(itineraryBody)
         QR.SkinScrollBar(itineraryScroll)
         self.itinerary = itinerary
@@ -963,6 +966,8 @@ function MR:Show()
         self.statusLabel:SetPoint("BOTTOMLEFT", 6, 4)
         self.statusLabel:SetSize(400, 42)
         self.statusLabel:SetJustifyH("LEFT")
+        self.statusLabel:SetWordWrap(true)
+        self.statusLabel:SetTextColor(0.12, 0.10, 0.07, 1)
     end
     QR.FitWindowScale(self.frame, QR.db and QR.db.windowScale or 1)
     self:UpdateStatus()

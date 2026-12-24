@@ -1057,6 +1057,17 @@ function DS:ReleaseAllRows()
             row:SetScript("OnClick", nil)
             row:SetScript("OnEnter", nil)
             row:SetScript("OnLeave", nil)
+            row:SetHeight(ROW_HEIGHT)
+            if row.tagLabel then row.tagLabel:Show() end
+            if row.nameLabel then
+                row.nameLabel:SetWordWrap(false)
+                row.nameLabel:SetWidth(0)
+                row.nameLabel:ClearAllPoints()
+                row.nameLabel:SetPoint("LEFT", row, "LEFT", 4, 0)
+                if row.tagLabel then
+                    row.nameLabel:SetPoint("RIGHT", row.tagLabel, "LEFT", -6, 0)
+                end
+            end
             row._isHeader = nil
             row._entryData = nil
         end
@@ -1191,14 +1202,15 @@ function DS:CreateResultRow(entry, yOffset)
 
     row._entryData = entry
     table_insert(self.rows, row)
-    if entry.multiline then
+    if entry.multiline or entry.informational then
         row.tagLabel:Hide()
         row.nameLabel:ClearAllPoints()
-        row.nameLabel:SetPoint("LEFT", row, "LEFT", 4, 0)
-        row.nameLabel:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        row.nameLabel:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -4)
+        row.nameLabel:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -4)
         row.nameLabel:SetWordWrap(true)
-        local textH = row.nameLabel.GetStringHeight and row.nameLabel:GetStringHeight() or 0
-        local rowH = math_max(ROW_HEIGHT * 2, math_ceil(textH) + 8)
+        row.nameLabel:SetWidth(DROPDOWN_WIDTH - PADDING * 2 - 32)
+        local textH = row.nameLabel.GetStringHeight and row.nameLabel:GetStringHeight() or 14
+        local rowH = math_max(ROW_HEIGHT, math_ceil(textH) + 10)
         row:SetHeight(rowH)
         return row, yOffset + rowH
     end

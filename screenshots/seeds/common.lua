@@ -74,6 +74,26 @@ local function HideOverlapping(names)
   end
 end
 
+local function HideBlizzardHUD(keep)
+  if not UIParent or not UIParent.GetChildren then return end
+  local kept = {}
+  if type(keep) == "table" then
+    for _, f in ipairs(keep) do
+      if f then kept[f] = true end
+    end
+  end
+  for _, child in ipairs({ UIParent:GetChildren() }) do
+    local name = child.GetName and child:GetName()
+    local isQR = kept[child]
+      or (type(name) == "string" and (name:find("^QuickRoute") or name:find("^QR")))
+      or child._qrStepFrame ~= nil
+      or child.inUse ~= nil
+    if not isQR and child.Hide then
+      pcall(child.Hide, child)
+    end
+  end
+end
+
 local function OpenView(action)
   C_Timer.After(0, function()
     if PTR_IssueReporter then PTR_IssueReporter:Hide() end
@@ -86,4 +106,5 @@ QR_DOC = {
   OpenView = OpenView,
   Reposition = RepositionQuickRouteOverlays,
   HideOverlapping = HideOverlapping,
+  HideBlizzardHUD = HideBlizzardHUD,
 }
