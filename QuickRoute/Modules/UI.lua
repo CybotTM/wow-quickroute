@@ -63,7 +63,7 @@ local BUTTON_PADDING = 4
 local BUTTON_MIN_WIDTH = 50
 local MENU_INSET = 6
 local TOOLBAR_BOTTOM = -28
-local HERO_HEIGHT = 76
+local HERO_HEIGHT = 84
 local RAIL_X = 12           -- x of the timeline rail inside a step row
 local STEP_TEXT_LEFT = 28 + STEP_ICON_SIZE + 6  -- rail, icon, gap
 local GROUP_HEADER_HEIGHT = 22
@@ -563,9 +563,10 @@ function UI:CreateSummaryPanel(frame, anchorBelow)
     panel.nextTitle:SetText((L["ROUTE_PANEL_NEXT"] or "Current step") .. ":")
 
     panel.nextText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.nextText:SetPoint("LEFT", panel.nextTitle, "RIGHT", 4, 0)
-    panel.nextText:SetPoint("RIGHT", panel, "RIGHT", -114, 0)
+    panel.nextText:SetPoint("TOPLEFT", panel.nextTitle, "TOPRIGHT", 4, 0)
+    panel.nextText:SetWidth(180)
     panel.nextText:SetJustifyH("LEFT")
+    panel.nextText:SetJustifyV("TOP")
     panel.nextText:SetWordWrap(true)
     if panel.nextText.SetMaxLines then panel.nextText:SetMaxLines(2) end
 
@@ -610,17 +611,13 @@ local function LayoutPanelButtons(panel)
     panel.useAction:ClearAllPoints()
     panel.navAction:ClearAllPoints()
     panel.rejectAction:ClearAllPoints()
-    local leftmost = nil
     if panel.useAction:IsShown() then
         panel.useAction:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, -10)
-        leftmost = panel.useAction
         if panel.navAction:IsShown() then
             panel.navAction:SetPoint("TOPRIGHT", panel.useAction, "BOTTOMRIGHT", 0, -4)
-            leftmost = panel.navAction
         end
     elseif panel.navAction:IsShown() then
         panel.navAction:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, -14)
-        leftmost = panel.navAction
     end
     if panel.rejectAction:IsShown() then
         local anchorBtn = panel.navAction:IsShown() and panel.navAction
@@ -630,16 +627,28 @@ local function LayoutPanelButtons(panel)
         else
             panel.rejectAction:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, -10)
         end
-        leftmost = panel.rejectAction
     end
     if panel.nextText then
         panel.nextText:ClearAllPoints()
-        panel.nextText:SetPoint("LEFT", panel.nextTitle, "RIGHT", 4, 0)
-        if leftmost then
-            panel.nextText:SetPoint("RIGHT", leftmost, "LEFT", -8, 0)
-        else
-            panel.nextText:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+        panel.nextText:SetPoint("TOPLEFT", panel.nextTitle, "TOPRIGHT", 4, 0)
+        local panelW = (panel.GetWidth and panel:GetWidth()) or 0
+        if panelW <= 0 then
+            panelW = (panel:GetParent() and panel:GetParent().GetWidth and panel:GetParent():GetWidth()) or 380
         end
+        local titleW = (panel.nextTitle and panel.nextTitle.GetStringWidth and panel.nextTitle:GetStringWidth()) or 84
+        local rightReserve = 10
+        if panel.useAction:IsShown() or panel.navAction:IsShown() then
+            local actionW = math_max(
+                panel.useAction:IsShown() and (panel.useAction:GetWidth() or 96) or 0,
+                panel.navAction:IsShown() and (panel.navAction:GetWidth() or 96) or 0
+            )
+            rightReserve = rightReserve + actionW + 8
+        end
+        if panel.rejectAction:IsShown() then
+            rightReserve = rightReserve + 26 + 4
+        end
+        local availW = math_max(80, math.floor(panelW - 10 - titleW - 4 - rightReserve))
+        panel.nextText:SetWidth(availW)
     end
     if panel.timeDetail then
         panel.timeDetail:ClearAllPoints()

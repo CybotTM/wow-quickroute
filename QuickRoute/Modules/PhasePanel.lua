@@ -13,16 +13,34 @@ local INK_SUB = "|cFF5C4D3B"
 
 local function StyleStateButton(btn, isActive)
     if not btn then return end
-    if btn.SetAlpha then
-        btn:SetAlpha(isActive and 1.0 or 0.72)
+    btn._qrActive = isActive and true or false
+    if btn.SetAlpha then btn:SetAlpha(1.0) end
+    if btn._activeBorder then btn._activeBorder:Hide() end
+    local function applyColors(self)
+        local active = self._qrActive
+        if self.SetBackdropColor then
+            if active then
+                self:SetBackdropColor(0.30, 0.22, 0.08, 0.98)
+                self:SetBackdropBorderColor(0.95, 0.78, 0.28, 1.0)
+            else
+                self:SetBackdropColor(0.14, 0.13, 0.12, 0.94)
+                self:SetBackdropBorderColor(0.45, 0.40, 0.32, 0.95)
+            end
+        end
+        local fs = self.GetFontString and self:GetFontString()
+        if fs and fs.SetTextColor then
+            if active then
+                fs:SetTextColor(1.0, 0.92, 0.55, 1.0)
+            else
+                fs:SetTextColor(0.90, 0.87, 0.80, 1.0)
+            end
+        end
     end
-    if not btn._activeBorder then
-        local b = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
-        b:SetAllPoints()
-        b:SetColorTexture(0.85, 0.65, 0.15, 0.28)
-        btn._activeBorder = b
+    applyColors(btn)
+    if not btn._qrStateStyled and btn.HookScript then
+        btn._qrStateStyled = true
+        btn:HookScript("OnLeave", applyColors)
     end
-    btn._activeBorder:SetShown(isActive and true or false)
 end
 
 function Panel:Refresh()
@@ -78,7 +96,8 @@ function Panel:Show()
         hint:SetWidth(frameW - 44)
         hint:SetJustifyH("LEFT")
         hint:SetWordWrap(true)
-        hint:SetText(INK_SUB .. L["PHASE_HINT"] .. "|r")
+        hint:SetTextColor(0.12, 0.10, 0.07, 1)
+        hint:SetText(INK_PRIMARY .. L["PHASE_HINT"] .. "|r")
         local hintH = math.max(36, (hint.GetStringHeight and hint:GetStringHeight() or 0) + 6)
         hint:SetHeight(hintH)
 
@@ -120,6 +139,7 @@ function Panel:Show()
                 btn:SetPoint("TOPLEFT", xOff, rowY - 22)
                 xOff = xOff + w + gap
                 btn:SetText(text)
+                StyleStateButton(btn, false)
                 btn:SetScript("OnClick", onClick)
                 if tooltipText then
                     btn:SetScript("OnEnter", function(owner)

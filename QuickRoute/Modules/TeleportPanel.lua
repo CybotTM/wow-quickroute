@@ -2243,12 +2243,12 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
                 name = "QuickRouteAcquisitionFrame",
                 title = L["ACQUISITION_HELP"],
                 width = 420,
-                height = 310,
+                height = 334,
                 frameStrata = "DIALOG",
                 unmanaged = false,
             })
         else
-            frame = QR.CreateStandardWindow({ name = "QuickRouteAcquisitionFrame", title = L["ACQUISITION_HELP"], width = 420, height = 310 })
+            frame = QR.CreateStandardWindow({ name = "QuickRouteAcquisitionFrame", title = L["ACQUISITION_HELP"], width = 420, height = 334 })
         end
         self.acquisitionFrame = frame
         local host = frame.Content or frame
@@ -2259,7 +2259,7 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
         frame.itemName = name
         local scroll = CreateFrame("ScrollFrame", "QuickRouteAcquisitionScroll", host, "UIPanelScrollFrameTemplate")
         scroll:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -8)
-        scroll:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -22, 86)
+        scroll:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -22, 96)
         QR.SkinScrollBar(scroll)
         local child = CreateFrame("Frame", nil, scroll)
         child:SetSize(366, 140)
@@ -2272,14 +2272,14 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
         details:SetWordWrap(true)
         frame.details, frame.detailContent, frame.detailScroll = details, child, scroll
         local copyHint = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        copyHint:SetPoint("BOTTOMLEFT", 6, 56)
-        copyHint:SetPoint("BOTTOMRIGHT", -6, 56)
+        copyHint:SetPoint("BOTTOMLEFT", 6, 66)
+        copyHint:SetPoint("BOTTOMRIGHT", -6, 66)
         copyHint:SetJustifyH("LEFT")
-        copyHint:SetTextColor(0.22, 0.16, 0.10, 1)
+        copyHint:SetTextColor(0.16, 0.11, 0.06, 1)
         copyHint:SetText(L["ACQUISITION_COPY_LINK"] or "Copy Wowhead link:")
         local link = CreateFrame("EditBox", nil, host, "InputBoxTemplate")
-        link:SetPoint("BOTTOMLEFT", 10, 32)
-        link:SetPoint("BOTTOMRIGHT", -10, 32)
+        link:SetPoint("BOTTOMLEFT", 10, 40)
+        link:SetPoint("BOTTOMRIGHT", -10, 40)
         link:SetHeight(22)
         link:SetAutoFocus(false)
         link:SetScript("OnEditFocusGained", function(box) box:HighlightText() end)
@@ -2295,10 +2295,11 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
         end)
         frame.routeButton = route
         local noVendor = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        noVendor:SetTextColor(0.28, 0.17, 0.07, 1)
-        noVendor:SetPoint("BOTTOMLEFT", 6, 6)
-        noVendor:SetWidth(240)
+        noVendor:SetTextColor(0.14, 0.08, 0.03, 1)
+        noVendor:SetPoint("BOTTOMLEFT", 6, 8)
+        noVendor:SetWidth(226)
         noVendor:SetJustifyH("LEFT")
+        noVendor:SetWordWrap(true)
         noVendor:SetText(L["ACQUISITION_VENDOR_UNKNOWN"])
         frame.noVendor = noVendor
         local attButton = QR.CreateModernButton(host, 150, 24)
@@ -2342,7 +2343,7 @@ function TeleportPanel:ShowAcquisitionHelp(entry)
     local hasVendor = location ~= nil
     frame.routeButton:SetShown(hasVendor)
     frame.routeButton:SetText(L[location and location.kind == "vendor" and "ACQUISITION_VENDOR_ROUTE" or "ACQUISITION_SOURCE_ROUTE"])
-    frame.noVendor:SetText(PARCHMENT_SUB .. L[unavailable and "ACQUISITION_UNOBTAINABLE" or "ACQUISITION_VENDOR_UNKNOWN"] .. "|r")
+    frame.noVendor:SetText(PARCHMENT_INK .. L[unavailable and "ACQUISITION_UNOBTAINABLE" or "ACQUISITION_VENDOR_UNKNOWN"] .. "|r")
     frame.noVendor:SetShown(not hasVendor)
     local att = _G.AllTheThings or _G.ATTC
     frame.attButton:SetShown(type(att) == "table" and type(att.CreatePopoutForSearch) == "function")
@@ -3203,6 +3204,7 @@ function TeleportPanel:RefreshList()
     if not self.frame then
         return
     end
+    UpdateAtlasPills(self.frame)
 
     if QR.CooldownTracker then QR.CooldownTracker:WatchActiveCooldowns(self) end
 

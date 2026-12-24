@@ -453,13 +453,21 @@ function Chrome.CreateSearchBox(parent, width, height, placeholder)
     local box, usedTemplate = CreateTemplatedFrame("EditBox", nil, parent, "SearchBoxTemplate")
     box:SetSize(width or 220, height or 22)
     box:SetAutoFocus(false)
+    if box.SetJustifyH then box:SetJustifyH("LEFT") end
     if not usedTemplate then
         box:SetFontObject("ChatFontNormal")
         ApplyFallbackBackdrop(box, { 0.06, 0.06, 0.08, 0.90 }, { 0.45, 0.40, 0.30, 0.8 })
-        box:SetTextInsets(20, 18, 2, 2)
     end
-    if box.Instructions and placeholder then
-        box.Instructions:SetText(placeholder)
+    if box.SetTextInsets then
+        box:SetTextInsets(22, 18, 2, 2)
+    end
+    if box.Instructions then
+        if placeholder then box.Instructions:SetText(placeholder) end
+        if box.Instructions.ClearAllPoints then
+            box.Instructions:ClearAllPoints()
+            box.Instructions:SetPoint("LEFT", box, "LEFT", 22, 0)
+            box.Instructions:SetPoint("RIGHT", box, "RIGHT", -20, 0)
+        end
     end
     return box
 end
