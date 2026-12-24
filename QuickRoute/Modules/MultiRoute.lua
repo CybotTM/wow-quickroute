@@ -834,11 +834,11 @@ function MR:Show()
         scroll:SetSize(382, 108)
         local edit = CreateFrame("EditBox", nil, scroll)
         edit:SetMultiLine(true)
+        edit:SetAutoFocus(false)
+        edit:SetFontObject("ChatFontNormal")
         if edit.SetJustifyV then edit:SetJustifyV("TOP") end
         if edit.SetJustifyH then edit:SetJustifyH("LEFT") end
         if edit.SetTextInsets then edit:SetTextInsets(6, 6, 6, 6) end
-        edit:SetAutoFocus(false)
-        edit:SetFontObject("ChatFontNormal")
         edit:SetWidth(374)
         edit:SetHeight(108)
         edit:SetMaxLetters(8192)
